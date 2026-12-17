@@ -139,6 +139,7 @@ service cloud.firestore {
           'fallbackNotice',
           'toolTraceSummary',
           'pendingActionId',
+          'activitySummary',
           'createdAt'
         ])
         && data.messageId is string
@@ -166,7 +167,73 @@ service cloud.firestore {
         && (!('fallbackNotice' in data) || (data.fallbackNotice is string && data.fallbackNotice.size() <= 500))
         && (!('toolTraceSummary' in data) || (data.toolTraceSummary is string && data.toolTraceSummary.size() <= 4000))
         && (!('pendingActionId' in data) || (data.pendingActionId is string && data.pendingActionId.size() <= 128))
+        && (!('activitySummary' in data) || (data.activitySummary is string && data.activitySummary.size() <= 12000))
         && data.createdAt is timestamp;
+    }
+
+    function isValidAgentActivityRun(data, userId, chatId, runId) {
+      return data.keys().hasAll([
+          'runId',
+          'uid',
+          'chatId',
+          'status',
+          'requestedModelId',
+          'stepsJson',
+          'startedAtMs',
+          'updatedAtMs',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'runId',
+          'uid',
+          'chatId',
+          'messageId',
+          'status',
+          'requestedModelId',
+          'activeModelId',
+          'stepsJson',
+          'thinkingSummary',
+          'startedAtMs',
+          'updatedAtMs',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.runId is string
+        && data.runId.size() >= 1
+        && data.runId.size() <= 128
+        && data.runId == runId
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.chatId is string
+        && data.chatId.size() >= 1
+        && data.chatId.size() <= 128
+        && data.chatId == chatId
+        && (!('messageId' in data) || (data.messageId is string && isValidId(data.messageId)))
+        && data.status is string
+        && data.status.size() <= 16
+        && (data.status == 'running' || data.status == 'completed' || data.status == 'error' || data.status == 'stopped')
+        && data.requestedModelId is string
+        && data.requestedModelId.size() >= 1
+        && data.requestedModelId.size() <= 120
+        && (!('activeModelId' in data) || (data.activeModelId is string && data.activeModelId.size() <= 120))
+        && data.stepsJson is string
+        && data.stepsJson.size() >= 2
+        && data.stepsJson.size() <= 12000
+        && (!('thinkingSummary' in data) || (data.thinkingSummary is string && data.thinkingSummary.size() <= 4000))
+        && data.startedAtMs is number
+        && data.startedAtMs > 0
+        && data.updatedAtMs is number
+        && data.updatedAtMs >= data.startedAtMs
+        && data.expiresAtMs is number
+        && data.expiresAtMs > data.startedAtMs
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidPendingAction(data, userId, actionId) {
@@ -376,6 +443,54 @@ service cloud.firestore {
             && isValidId(userId)
             && isValidId(chatId)
             && isValidId(messageId)
+            && existing().uid == request.auth.uid;
+        }
+
+        match /activityRuns/{runId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(runId)
+            && existing().uid == request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
+          allow list: if isVerifiedOwner(userId)
+            && existing().uid == request.auth.uid;
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(runId)
+            && isValidAgentActivityRun(incoming(), userId, chatId, runId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(runId)
+            && isValidAgentActivityRun(incoming(), userId, chatId, runId)
+            && existing().status == 'running'
+            && incoming().runId == existing().runId
+            && incoming().uid == existing().uid
+            && incoming().chatId == existing().chatId
+            && incoming().requestedModelId == existing().requestedModelId
+            && incoming().startedAtMs == existing().startedAtMs
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'messageId',
+              'status',
+              'activeModelId',
+              'stepsJson',
+              'thinkingSummary',
+              'updatedAtMs',
+              'expiresAtMs',
+              'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(runId)
             && existing().uid == request.auth.uid;
         }
       }

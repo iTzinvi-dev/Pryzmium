@@ -3,7 +3,7 @@
 
   # Pryzmium
 
-  **Autonomous Multi-Model AI Agent Workspace with Human-in-the-Loop Governance**
+  **Autonomous AI Agent Workspace Powered by Pryzm 1 with Live Activity Tracking & Human-in-the-Loop Governance**
 
   [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
   [![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
@@ -16,51 +16,59 @@
 
 ## Overview
 
-**Pryzmium** is a full-stack autonomous AI workspace engineered for high-reliability reasoning, real-world tool execution, and strict security governance. Rather than locking workflows into a single LLM vendor or exposing raw credentials to the browser, Pryzmium routes tasks across **8 specialized AI inference gateways** and pairs tool execution with **cryptographic token storage**, **per-provider rate caps**, and **human-in-the-loop confirmation gates**.
+**Pryzmium** is a full-stack autonomous AI workspace built around **Pryzm 1** — our flagship unified adaptive intelligence designed for frontier software engineering, UI architecture, deep research, editorial writing, and real-world workspace automation. Pryzmium pairs live step-by-step agent visibility with **cryptographic token storage**, **per-user quota protection**, and **human-in-the-loop confirmation gates**.
 
 ---
 
-## What Pryzmium Does (Core Capabilities)
+## Introducing Pryzm 1
 
-### 1. Multi-Gateway Model Routing & Automated Failover
-- **Unified Model Registry**: Seamlessly switch between flagship reasoning, coding, vision, and low-latency models across **Alpha**, **Beta**, **Gama**, and **Delta** inference gateways.
-- **Live Provider Telemetry**: Real-time active/downtime status indicators inside the workspace model selector and modal.
-- **Deterministic Failover**: Automatically reroutes requests to a high-availability fallback model when an upstream gateway returns `429`, `502`, `503`, or `504`.
+**Pryzm 1** is Pryzmium's default unified AI model engineered to adapt automatically to every task in a single seamless experience:
+
+- **Adaptive Multi-Domain Intelligence**: Automatically tunes reasoning depth, context management, and response structure across software engineering, UI/frontend design, deep research & security auditing, editorial writing, and everyday workspace automation.
+- **High-Reliability Continuity**: Built-in server-side resilience and automatic retry handling keep long coding and research sessions responsive without manual switching.
+- **Live Web Grounding**: Seamlessly verifies up-to-date 2026 facts and citations when prompts require live information or URL context.
+- **Smart Context Compression**: Automatically summarizes older conversation turns and bulky tool outputs while preserving recent turns so long threads stay fast and accurate.
+
+---
+
+## Core Capabilities
+
+### 1. Live AI Activity & Tool Execution Window
+- **Real-Time Progress Streaming (SSE)**: Watch exactly what the AI is doing in real time — understanding your request, planning, reasoning, searching live web sources, invoking workspace tools, or pausing for confirmation — via `POST /api/chat/stream`.
+- **Collapsible Reasoning & Step Timeline**: Every completed assistant message stores a compact `"Thought for X.Xs"` disclosure so you can inspect the reasoning steps and tool actions taken.
+- **Temporary Run Memory (Local + Firebase Sync)**: Live and recent activity runs are persisted in TTL-bounded temporary memory with owner-scoped Firestore cloud sync (`users/{uid}/chats/{chatId}/activityRuns/{runId}`) and automatic cleanup.
 
 ### 2. Real-World Tool Execution & Workspace Connectors
 Pryzmium executes live actions across external APIs and Google Workspace on your behalf:
-- **Google Docs (`google_docs_create`)**: Creates structured documents directly in the user's Google Drive and returns verifiable document links.
-- **Gmail (`gmail_send_draft`)**: Composes and dispatches emails or saves drafts via the Gmail REST API.
-- **Google Calendar (`calendar_schedule`)**: Schedules events with ISO-8601 start/end times and attendee lists.
-- **Google Tasks (`google_tasks_add`)**: Appends actionable task items to the user's primary task list.
-- **Live Web Search (`web_search`)**: Queries live web indexes for up-to-date facts and citations.
-- **Geospatial & Places (`maps_places`)**: Searches real-world locations, ratings, and addresses.
-- **Persistent Workspace Memory (`memory_save`)**: Commits structured notes and research artifacts directly to the user's Firestore workspace.
+- **Gmail (`gmail_search`, `gmail_read_message`, `gmail_create_draft`, `gmail_send_email`)**: Search threads, read messages, compose drafts, and send emails with explicit user approval.
+- **Google Calendar (`calendar_list_events`, `calendar_create_event`)**: Inspect schedules and create calendar events with ISO-8601 start/end times and attendees.
+- **Google Drive & Docs (`drive_search`, `docs_create`, `docs_append`)**: Search Drive files and create or update structured Google Docs.
+- **Google Tasks (`tasks_list`, `tasks_create`)**: Manage actionable task items directly from chat.
+- **Live Web Search & Google Maps Grounding**: Retrieve verified live web citations and real-world place details.
+- **Persistent Workspace Notes**: Save, search, and manage structured notes and research artifacts inside your workspace.
 
 ### 3. Human-in-the-Loop Action Governance
-- **Confirmation Gates**: High-impact external actions (such as sending emails or mutating calendar schedules) pause execution and render an interactive confirmation card (`ConfirmActionCard`) displaying the exact JSON payload before execution.
-- **Verifiable Audit Trail**: Every tool invocation, parameter payload, latency measurement, and execution outcome (`success`, `blocked`, or `error`) is recorded in the user's private Audit Log.
+- **Server-Signed Confirmation Gates**: High-impact write and destructive actions (such as sending emails or creating calendar events) pause execution and render an interactive confirmation card (`ConfirmActionCard`) displaying the exact canonical JSON payload, SHA-256 argument hash, and HMAC-SHA256 server signature before execution.
+- **Verifiable Audit Trail**: Every tool invocation, risk classification (`read`, `write`, `destructive`), latency measurement, and outcome (`success`, `paused_for_confirm`, `executed`, `rejected`, or `error`) is recorded in your private Audit Log.
 
 ### 4. Enterprise-Grade Quota & Rate-Cap Management
-- **Per-Provider 24h Rate Caps**: Enforces fair-use daily limits per upstream provider (resetting automatically at `00:00 UTC`).
-- **Visual Quota Telemetry**: Interactive progress bars in the Profile & Governance view with automated **90% threshold warnings** (`Near limit` / `Limit reached`) before a workflow is interrupted.
-- **Sliding-Window Protection**: Server-side IP + UID rate limiting (`20 requests / 60s` burst window and daily caps) with structured `Retry-After` headers.
+- **24-Hour Fair-Use Rate Caps**: Tracks daily request and token budgets with automatic reset at `00:00 UTC`.
+- **Visual Quota Overview**: Interactive usage bars in the Profile & Governance view with automated threshold warnings before a workflow is interrupted.
+- **Sliding-Window Protection**: Server-side IP + UID burst protection with structured `Retry-After` headers.
 
 ---
 
-## What Pryzmium Does NOT Do (Explicit Boundaries)
-
-To keep the workspace trustworthy, predictable, and compliant, Pryzmium enforces strict operational boundaries:
+## Security Boundaries
 
 | Boundary | How Pryzmium Enforces It |
 | :--- | :--- |
-| **No Client-Side API Key Exposure** | All LLM gateway keys (`ALPHA_API_KEY`, `BETA_API_KEY`, `GAMA_API_KEY`, `DELTA_API_KEY`) live exclusively on the Express backend (`server.ts`). The browser never sees or stores provider secrets. |
-| **No Unconsented External Mutations** | Sensitive write tools (`gmail_send_draft`, `calendar_schedule`) cannot execute silently when confirmation mode is enabled; the user must explicitly approve or reject the action. |
-| **No Plaintext OAuth Token Storage** | Google OAuth access tokens are encrypted with **AES-256-GCM** (`src/lib/security/crypto.ts`) when stored in server memory and stripped before any client profile response. |
-| **No Public API Abuse** | Unauthenticated requests to `/api/chat`, `/api/tools/*`, `/api/audit-logs`, and `/api/user/*` are rejected (`401 AUTH_REQUIRED`). Every protected endpoint verifies either an `HttpOnly` HMAC-SHA256 session cookie or a Firebase ID token. |
-| **No SSRF or Internal Network Probing** | The server-side fetch guard (`safeExternalFetch`) blocks `localhost`, `127.0.0.1`, `169.254.169.254` (cloud metadata), private RFC1918 ranges, and non-HTTPS schemes. |
-| **No Silent Tracking Before Consent** | First-time users must explicitly review and accept the mandatory Privacy, Cookie, and Workspace User Agreement gate before any session or workspace action is initialized. |
-| **No Data Monetization** | Conversations, notes, and audit logs are never sold, shared with advertisers, or used to train third-party models. Users can wipe all records immediately via **Revoke & Delete My Data**. |
+| **No Client-Side API Key Exposure** | All model inference keys live exclusively on the Express backend (`server.ts`). The browser never receives or stores server secrets. |
+| **No Unconsented External Mutations** | Write and destructive tools cannot execute silently; the user must explicitly approve or reject the signed action card. |
+| **No Plaintext OAuth Token Storage** | Google OAuth tokens are encrypted with **AES-256-GCM** (`src/lib/security/crypto.ts`) and stripped before any client profile response. |
+| **Strict Request Authentication** | Protected endpoints (`/api/chat`, `/api/chat/stream`, `/api/runs/*`, `/api/tools/*`, `/api/audit-logs`, `/api/user/*`) verify either an `HttpOnly` HMAC-SHA256 session cookie or a Firebase RS256 ID token. |
+| **SSRF & Injection Protection** | Server-side fetch guards block `localhost`, cloud metadata endpoints (`169.254.169.254`), private RFC1918 networks, and non-HTTPS schemes; external tool outputs are isolated as untrusted data. |
+| **Owner-Only Firestore Rules** | Hardened `firestore.rules` enforce verified owner isolation, strict schema validation, immutable audit logs, and terminal-state locking on `pendingActions` and `activityRuns`. |
+| **Zero Data Monetization** | Conversations, notes, and audit logs are never sold or shared with advertisers, and can be wiped immediately via **Revoke & Delete My Data**. |
 
 ---
 
@@ -69,26 +77,26 @@ To keep the workspace trustworthy, predictable, and compliant, Pryzmium enforces
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                           Pryzmium Client (React 19)                    │
-│  ┌──────────────────┐  ┌───────────────────┐  ┌──────────────────────┐  │
-│  │  Agent Loop UI   │  │ Slide-Out Drawer  │  │  Governance, Audit   │  │
-│  │  & Tool Cards    │  │  Navigation Menu  │  │  & Settings Modals   │  │
-│  └────────┬─────────┘  └─────────┬─────────┘  └──────────┬───────────┘  │
-└───────────┼──────────────────────┼───────────────────────┼──────────────┘
-            │ Bearer ID Token /    │                       │
-            │ HttpOnly Session     ▼                       ▼
-┌───────────┴─────────────────────────────────────────────────────────────┐
+│  ┌──────────────────────┐  ┌───────────────────┐  ┌──────────────────┐  │
+│  │  Chat & Live Activity│  │ Slide-Out Drawer  │  │ Governance, Audit│  │
+│  │  Timeline + HitL UI  │  │  Navigation Menu  │  │ & Settings Views │  │
+│  └──────────┬───────────┘  └─────────┬─────────┘  └────────┬─────────┘  │
+└─────────────┼────────────────────────┼─────────────────────┼────────────┘
+              │ SSE Stream / REST      │                     │
+              │ Firebase JWT / Cookie  ▼                     ▼
+┌─────────────┴───────────────────────────────────────────────────────────┐
 │                       Pryzmium Security Gateway (Express)               │
-│  • Firebase JWT & HMAC-SHA256 Cookie Verification                       │
-│  • Per-IP / Per-UID Sliding Window & 24h Provider Rate Limiter          │
-│  • AES-256-GCM OAuth Token Vault & SSRF Fetch Guard                     │
-└───────────┬──────────────────────────────────────────────┬──────────────┘
-            │                                              │
-            ▼                                              ▼
+│  • Firebase RS256 JWT & HttpOnly HMAC-SHA256 Session Verification       │
+│  • Per-IP / Per-UID Rate Limiter & Temporary Run Memory Store           │
+│  • AES-256-GCM Token Crypto, Signed HitL Gates & SSRF Fetch Guard       │
+└─────────────┬──────────────────────────────────────────────┬────────────┘
+              │                                              │
+              ▼                                              ▼
 ┌──────────────────────────────────────┐    ┌─────────────────────────────┐
-│      Multi-Gateway Inference         │    │   External Tool Endpoints   │
-│  • Alpha Gateway   • Gama Gateway    │    │  • Google Docs / Gmail API  │
-│  • Beta Gateway    • Delta Gateway   │    │  • Calendar / Tasks API     │
-│                                      │    │  • Web Search & Places API  │
+│          Pryzm 1 Engine              │    │   Workspace & Live Tools    │
+│  • Adaptive Task Planning            │    │  • Gmail / Calendar API     │
+│  • Bounded Multi-Step Agent Loop     │    │  • Drive / Docs / Tasks API │
+│  • Live Web Grounding & Resilience   │    │  • Web Search & Maps API    │
 └──────────────────────────────────────┘    └─────────────────────────────┘
 ```
 
@@ -99,36 +107,45 @@ To keep the workspace trustworthy, predictable, and compliant, Pryzmium enforces
 ```text
 .
 ├── public/
-│   ├── favicon.svg                  # Adaptive light/dark vector favicon
-│   ├── icon.svg                     # 512x512 PWA vector application icon
-│   └── manifest.json                # Progressive Web App manifest
+│   ├── favicon.svg                      # Adaptive light/dark vector favicon
+│   ├── icon.svg                         # 512x512 PWA vector application icon
+│   └── manifest.json                    # Progressive Web App manifest
 ├── src/
 │   ├── components/
-│   │   ├── AuditLogView.tsx         # Verifiable tool execution history
-│   │   ├── ChatErrorBanner.tsx      # Structured error recovery UI
-│   │   ├── ConfirmActionCard.tsx    # Human-in-the-loop approval prompt
-│   │   ├── ConnectionsView.tsx      # Google Workspace OAuth & tool status
-│   │   ├── GovernanceView.tsx       # Profile, 24h rate caps, and data wipe
-│   │   ├── LegalSecurityModal.tsx   # First-time compliance & policy modal
-│   │   ├── ModelSelectorModal.tsx   # Multi-provider catalog & status dots
-│   │   └── PryzmiumLogo.tsx         # Two-tone typographic brand wordmark
+│   │   ├── AgentActivityTimeline.tsx    # Live SSE activity & completed reasoning timeline
+│   │   ├── AuditLogView.tsx             # Verifiable tool execution history
+│   │   ├── ChatErrorBanner.tsx          # Structured error recovery UI
+│   │   ├── ConfirmActionCard.tsx        # Human-in-the-loop approval prompt
+│   │   ├── ConnectionsView.tsx          # Google Workspace OAuth & tool status
+│   │   ├── GovernanceView.tsx           # Profile, 24h rate caps, and data wipe
+│   │   ├── LegalSecurityModal.tsx       # Compliance & policy gate
+│   │   ├── ModelSelectorModal.tsx       # Workspace model selector
+│   │   └── PryzmiumLogo.tsx             # Two-tone typographic brand wordmark
 │   ├── lib/
-│   │   ├── agent/loop.ts            # Multi-step tool-calling agent loop
-│   │   ├── firebase/client.ts       # Firebase Auth, Firestore & Google OAuth
-│   │   ├── models/registry.ts       # Multi-gateway model definitions
-│   │   ├── network/chat-client.ts   # Resilient fetch client with timeout/abort
+│   │   ├── agent/loop.ts                # Bounded multi-step tool-calling agent loop
+│   │   ├── firebase/
+│   │   │   ├── client.ts                # Firebase Auth, Firestore & Google OAuth
+│   │   │   └── activity-memory.ts       # Local + Firestore temporary run memory sync
+│   │   ├── models/registry.ts           # Pryzm 1 & allowlisted model engine registry
+│   │   ├── network/chat-client.ts       # Resilient SSE & fetch client with abort support
 │   │   ├── security/
-│   │   │   ├── auth-verify.ts       # Server-side Firebase JWT verifier
-│   │   │   ├── crypto.ts            # AES-256-GCM encryption & CSRF utilities
-│   │   │   ├── errors.ts            # Standardized error taxonomy (AppError)
-│   │   │   └── ratelimit.ts         # Burst & 24h sliding-window rate limiter
-│   │   └── tools/index.ts           # Tool schemas & client execution bridge
-│   ├── types/agent.ts               # Core TypeScript interfaces
-│   ├── App.tsx                      # Main workspace controller & layout
-│   ├── index.css                    # Warm editorial & dark theme tokens
-│   └── main.tsx                     # Application entry point
-├── firestore.rules                  # Strict owner-only Firestore security rules
-├── server.ts                        # Express backend proxy & security gateway
+│   │   │   ├── auth-verify.ts           # Server-side Firebase JWT & session verifier
+│   │   │   ├── crypto.ts                # AES-256-GCM encryption & HMAC signing
+│   │   │   ├── errors.ts                # Standardized error taxonomy (AppError)
+│   │   │   └── ratelimit.ts             # Burst & 24h sliding-window rate limiter
+│   │   └── tools/index.ts               # Zod-validated tool schemas & executors
+│   ├── server/orchestrator/
+│   │   ├── activityStore.ts             # Server-side TTL temporary run memory store
+│   │   ├── contextCompressor.ts         # Conversation & tool output context compactor
+│   │   ├── nonLlmRouter.ts              # Low-latency intent & HitL classifier
+│   │   └── searchGrounding.ts           # Live 2026 web search grounding service
+│   ├── types/agent.ts                   # Core TypeScript interfaces
+│   ├── App.tsx                          # Main workspace controller & layout
+│   ├── index.css                        # Warm editorial & dark theme tokens
+│   └── main.tsx                         # Application entry point
+├── firestore.rules                      # Hardened owner-only Firestore security rules
+├── firebase-blueprint.json              # Firestore entity & collection schema blueprint
+├── server.ts                            # Express backend proxy, SSE stream & security gateway
 └── package.json
 ```
 
@@ -146,30 +163,19 @@ npm install
 ```
 
 ### 3. Configure Environment Variables
-Copy `.env.example` to `.env` and populate your private credentials:
+Copy `.env.example` to `.env` and populate your private server credentials (see `.env.example` for the full list of variables, including Firebase project settings, `TOKEN_ENCRYPTION_KEY`, model gateway keys, and `AI_GLOBAL_KILL_SWITCH`):
 
 ```bash
 cp .env.example .env
 ```
 
-| Variable | Purpose |
-| :--- | :--- |
-| `FIREBASE_PROJECT_ID` | Server-side Firebase project identifier |
-| `FIRESTORE_DATABASE_ID` | Server-side Firestore database identifier |
-| `TOKEN_ENCRYPTION_KEY` | 64-character hex secret used for AES-256-GCM token encryption and HMAC signing |
-| `ALPHA_API_KEY` | Upstream inference key for Alpha gateway pool |
-| `BETA_API_KEY` | Upstream inference key for Beta gateway pool |
-| `GAMA_API_KEY` | Upstream inference key for Gama gateway pool |
-| `DELTA_API_KEY` | Upstream inference key for Delta gateway pool |
-| `AI_GLOBAL_KILL_SWITCH` | Emergency switch (`true`/`false`) to halt all model invocations |
-
 ### 4. Start the Development Server
 ```bash
 npm run dev
 ```
-The full-stack Express + Vite server will start on `http://localhost:3000`.
+The full-stack Express + Vite server starts on `http://localhost:3000`.
 
-### 5. Production Build & Verification
+### 5. Production Build, Type-Check & Tests
 ```bash
 npm run lint
 npm run build
@@ -178,8 +184,10 @@ npm start
 
 ---
 
-## Security & Privacy Summary
+## Security, Privacy & Support
 
-- **Session Lifetime**: `HttpOnly`, `SameSite=None`, `Secure` session cookies expire after **7 days** or immediately on sign-out.
-- **Usage Counter Reset**: Per-provider rate counters reset automatically every 24 hours at **00:00 UTC**.
-- **Data Retention**: Active chats, workspace notes, and audit logs are retained for up to **90 days** of inactivity, or deleted **immediately (0 days)** when the user triggers **Clear All Conversations** or **Revoke & Delete My Data**.
+- **Session Lifetime**: `HttpOnly`, `SameSite=Lax`, `Secure` session cookies expire after **7 days** or immediately on sign-out.
+- **Usage Counter Reset**: Daily rate counters reset automatically at **00:00 UTC**.
+- **Temporary Activity Memory**: Live run activity snapshots automatically expire after **30 minutes**.
+- **Data Retention**: Active chats, workspace notes, and audit logs can be cleared immediately at any time via **Clear All Conversations** or **Revoke & Delete My Data**.
+- **Contact & Issue Reports**: Reach out directly at **contact@itzinvi.tech**.

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { FunctionDeclaration, GoogleGenAI, Type } from '@google/genai';
+import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
 
 export type RiskLevel = 'read' | 'write' | 'destructive';
@@ -366,10 +366,11 @@ export const ALL_TOOLS: AgentTool[] = [
           });
         } catch {
           response = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
+            model: 'gemini-4-hydrogen',
             contents: q,
             config: {
-              tools: [{ googleSearch: {} }]
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
             }
           });
         }
@@ -469,9 +470,12 @@ export const ALL_TOOLS: AgentTool[] = [
           });
         } catch {
           response = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
+            model: 'gemini-4-hydrogen',
             contents: q,
-            config: mapsConfig
+            config: {
+              ...mapsConfig,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
+            }
           });
         }
 

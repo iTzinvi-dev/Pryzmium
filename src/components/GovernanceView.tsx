@@ -1,16 +1,11 @@
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   Check,
   CheckCircle2,
-  Cpu,
-  Gauge,
   LogOut,
-  Mail,
   RotateCcw,
-  Trash2,
-  UserCheck
+  Trash2
 } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { ModelInfo, ModelProvider, UserProfileDoc } from '../types/agent.ts';
@@ -82,7 +77,9 @@ export function GovernanceView({
   }, [effectiveName]);
 
   const providerRows = PROVIDER_RATE_CAPS.map((item) => {
-    const matchedModels = models.filter((m) => m.provider === item.providerKey);
+    const matchedModels = models.filter(
+      (m) => m.provider === item.providerKey && !m.isAutoOrchestrator
+    );
     const modelCount =
       matchedModels.length > 0 ? matchedModels.length : item.defaultModelCount;
     const limit24h = Math.max(
@@ -151,7 +148,7 @@ export function GovernanceView({
     if (!trimmedDraft) {
       setUsernameStatus({
         type: 'error',
-        message: 'Please enter a valid username (1–80 characters).'
+        message: 'Enter a display name between 1 and 80 characters.'
       });
       return;
     }
@@ -159,7 +156,7 @@ export function GovernanceView({
     if (trimmedDraft.length > 80) {
       setUsernameStatus({
         type: 'error',
-        message: 'Username must be 80 characters or fewer.'
+        message: 'Display name must be 80 characters or fewer.'
       });
       return;
     }
@@ -169,12 +166,12 @@ export function GovernanceView({
       await onUpdateUsername(trimmedDraft);
       setUsernameStatus({
         type: 'success',
-        message: `Username updated to "${trimmedDraft}".`
+        message: `Display name updated to "${trimmedDraft}".`
       });
     } catch (err) {
       setUsernameStatus({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Unable to update username.'
+        message: err instanceof Error ? err.message : 'Unable to update display name.'
       });
     } finally {
       setSavingUsername(false);
@@ -187,9 +184,7 @@ export function GovernanceView({
     setDataActionError(null);
     try {
       await onClearAllConversations();
-      setClearChatsNotice(
-        'All local and cloud conversation threads and message history have been cleared.'
-      );
+      setClearChatsNotice('All conversation threads and history have been cleared.');
     } catch (err) {
       setDataActionError(
         err instanceof Error ? err.message : 'Failed to clear conversation history.'
@@ -214,93 +209,78 @@ export function GovernanceView({
     }
   };
 
+  const hasCriticalProvider = providerRows.some((r) => r.isAtOrAbove90);
+  const hasApproachingProvider = providerRows.some((r) => r.isApproaching90);
+
   return (
-    <div className="mx-auto max-w-5xl p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-8">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b theme-border pb-5 sm:pb-6">
-        <div className="space-y-1.5">
-          <p
-            className="text-xs font-mono uppercase tracking-wider"
-            style={{ color: 'var(--accent-primary)' }}
-          >
-            Account &amp; Workspace Profile
-          </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold theme-text-primary">
-            Profile, Usage Quotas &amp; Data Controls
+    <div className="mx-auto max-w-4xl px-4 sm:px-6 md:px-8 py-6 sm:py-8 space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b theme-border pb-6">
+        <div className="space-y-1">
+          <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em] theme-text-primary">
+            Profile &amp; usage
           </h1>
-          <p className="text-xs sm:text-sm theme-text-secondary max-w-2xl leading-relaxed">
-            Manage your display username, monitor daily request and token consumption, inspect 24-hour provider rate caps, and control your workspace sessions and connected data access.
+          <p className="text-xs sm:text-sm theme-text-secondary max-w-xl leading-relaxed">
+            Manage your workspace identity, daily request quotas, and account data controls.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex h-12 sm:h-9 items-center justify-center gap-1.5 rounded-xl border theme-border theme-surface px-4 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
-          >
-            <LogOut className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--status-destructive)' }} />
-            <span>Sign Out</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3.5 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
+        >
+          <LogOut
+            className="h-3.5 w-3.5 shrink-0"
+            style={{ color: 'var(--status-destructive)' }}
+            strokeWidth={1.75}
+          />
+          <span>Sign out</span>
+        </button>
       </header>
 
       <section
-        aria-label="Identity and Username Settings"
-        className="rounded-2xl border theme-border theme-elevated p-4 sm:p-6"
+        aria-label="Account identity"
+        className="rounded-xl border theme-border theme-surface p-5"
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-center">
-          <div className="lg:col-span-5 flex items-center gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          <div className="lg:col-span-5 flex items-center gap-3.5">
             <div
-              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border theme-border theme-surface font-display text-lg font-bold"
-              style={{ color: 'var(--accent-primary)' }}
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border theme-border theme-subtle font-display text-sm font-semibold theme-text-primary"
               aria-hidden="true"
             >
               {monogram}
             </div>
 
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-lg font-semibold theme-text-primary truncate">
-                  {effectiveName}
-                </h2>
-                <span className="rounded-md border theme-border theme-surface px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider theme-text-secondary whitespace-nowrap shrink-0">
-                  {profile?.plan === 'pro' ? 'Pro Plan' : 'Free Plan'}
-                </span>
-              </div>
-
-              <p className="flex items-center gap-1.5 text-xs theme-text-secondary truncate">
-                <Mail className="h-3.5 w-3.5 shrink-0 theme-text-muted" />
-                <span className="truncate">{effectiveEmail}</span>
-              </p>
-
+            <div className="min-w-0 space-y-0.5">
+              <h2 className="font-display text-base font-semibold theme-text-primary truncate">
+                {effectiveName}
+              </h2>
+              <p className="text-xs theme-text-secondary truncate">{effectiveEmail}</p>
               <p className="font-mono text-[11px] theme-text-muted tabular-nums">
-                {hasGoogleToken ? 'Google Workspace Connected' : 'Standard Session'} · {chatCount}{' '}
-                {chatCount === 1 ? 'Active Thread' : 'Active Threads'}
+                {profile?.plan === 'pro' ? 'Pro plan' : 'Free plan'} ·{' '}
+                {hasGoogleToken ? 'Google connected' : 'Standard session'} · {chatCount}{' '}
+                {chatCount === 1 ? 'thread' : 'threads'}
               </p>
             </div>
           </div>
 
           <form
             onSubmit={handleUsernameSubmit}
-            className="lg:col-span-7 lg:border-l theme-border lg:pl-6 space-y-3"
+            className="lg:col-span-7 lg:border-l theme-border lg:pl-6 space-y-2.5"
           >
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="profile-username-input"
-                className="flex items-center gap-1.5 text-xs font-semibold theme-text-primary"
+                className="text-xs font-medium theme-text-primary"
               >
-                <UserCheck
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--accent-primary)' }}
-                />
-                <span>Display Username</span>
+                Display name
               </label>
               <span className="font-mono text-[11px] theme-text-muted tabular-nums">
-                {trimmedDraft.length}/80 chars
+                {trimmedDraft.length}/80
               </span>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <input
                 id="profile-username-input"
                 type="text"
@@ -310,8 +290,8 @@ export function GovernanceView({
                   if (usernameStatus) setUsernameStatus(null);
                 }}
                 maxLength={80}
-                placeholder="Enter your preferred username"
-                className="h-12 sm:h-10 flex-1 rounded-xl border theme-border theme-canvas px-3.5 text-base md:text-xs font-medium theme-text-primary placeholder:opacity-60 focus:outline-none"
+                placeholder="Display name"
+                className="h-10 sm:h-9 flex-1 rounded-lg border theme-border theme-canvas px-3 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
               />
 
               <div className="flex items-center gap-2 shrink-0">
@@ -323,7 +303,7 @@ export function GovernanceView({
                       setUsernameDraft(effectiveName);
                       setUsernameStatus(null);
                     }}
-                    className="inline-flex h-12 sm:h-10 flex-1 sm:flex-initial items-center justify-center rounded-xl border theme-border theme-surface px-3.5 text-xs font-medium theme-text-secondary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                    className="inline-flex h-10 sm:h-9 flex-1 sm:flex-initial items-center justify-center rounded-lg border theme-border theme-surface theme-hover px-3 text-xs font-medium theme-text-secondary whitespace-nowrap shrink-0"
                   >
                     Reset
                   </button>
@@ -332,18 +312,18 @@ export function GovernanceView({
                 <button
                   type="submit"
                   disabled={savingUsername || !trimmedDraft || isUsernameUnchanged}
-                  className="inline-flex h-12 sm:h-10 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-45"
+                  className="inline-flex h-10 sm:h-9 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3.5 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40"
                 >
-                  <Check className="h-3.5 w-3.5 shrink-0" />
-                  <span>{savingUsername ? 'Saving…' : 'Save Username'}</span>
+                  <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>{savingUsername ? 'Saving…' : 'Save'}</span>
                 </button>
               </div>
             </div>
 
             {usernameStatus ? (
-              <div
+              <p
                 role="status"
-                className="flex items-center gap-2 rounded-lg border theme-border theme-canvas px-3 py-2 text-xs font-mono"
+                className="flex items-center gap-1.5 text-xs font-mono"
                 style={{
                   color:
                     usernameStatus.type === 'success'
@@ -357,10 +337,10 @@ export function GovernanceView({
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                 )}
                 <span>{usernameStatus.message}</span>
-              </div>
+              </p>
             ) : (
               <p className="text-[11px] theme-text-muted">
-                Your username is displayed across your workspace sessions and shared conversation links.
+                Shown on your workspace sessions and shared snapshots.
               </p>
             )}
           </form>
@@ -368,313 +348,201 @@ export function GovernanceView({
       </section>
 
       <section
-        aria-label="Quota and Rate Cap Telemetry"
-        className="grid grid-cols-1 md:grid-cols-3 gap-5"
+        aria-label="Daily usage quotas"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-4"
       >
-        <article className="rounded-2xl border theme-border theme-elevated p-5 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium theme-text-secondary">
-                <Gauge
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--accent-primary)' }}
-                />
-                <span>Daily Request Quota</span>
-              </span>
-              <span
-                className="inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums"
-                style={{
-                  color:
-                    requestsPercent >= 90
-                      ? 'var(--status-destructive)'
-                      : requestsPercent >= 80
-                        ? 'var(--status-write)'
-                        : 'var(--status-read)'
-                }}
-              >
-                {requestsPercent >= 80 && (
-                  <span
-                    className="inline-flex items-center shrink-0"
-                    title="Approaching or exceeding 90% of daily request quota"
-                    aria-label="Daily request quota warning"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  </span>
-                )}
-                <span>{requestsPercent}% used</span>
-              </span>
-            </div>
-
-            <p className="font-mono text-2xl font-semibold theme-text-primary tabular-nums">
-              {requestsUsed.toLocaleString()}{' '}
-              <span className="text-sm font-normal theme-text-muted">
-                / {limits.maxRequestsPerDay.toLocaleString()}
-              </span>
-            </p>
-
-            <div className="h-2 w-full rounded-full overflow-hidden border theme-border theme-surface">
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.max(requestsUsed > 0 ? 4 : 0, requestsPercent)}%`,
-                  backgroundColor:
-                    requestsPercent >= 90
-                      ? 'var(--status-destructive)'
-                      : requestsPercent >= 75
-                        ? 'var(--status-write)'
-                        : 'var(--status-read)'
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="pt-3 border-t theme-border flex items-center justify-between text-xs font-mono theme-text-muted tabular-nums">
-            <span>Burst Cap · 00:00 UTC Reset</span>
-            <span className="theme-text-primary">{limits.maxRequestsPerMinute} req / min</span>
-          </div>
-        </article>
-
-        <article className="rounded-2xl border theme-border theme-elevated p-5 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium theme-text-secondary">
-                <Activity
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--accent-primary)' }}
-                />
-                <span>Daily Token Consumption</span>
-              </span>
-              <span
-                className="inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums"
-                style={{
-                  color:
-                    tokensPercent >= 90
-                      ? 'var(--status-destructive)'
-                      : tokensPercent >= 80
-                        ? 'var(--status-write)'
-                        : 'var(--accent-primary)'
-                }}
-              >
-                {tokensPercent >= 80 && (
-                  <span
-                    className="inline-flex items-center shrink-0"
-                    title="Approaching or exceeding 90% of daily token limit"
-                    aria-label="Daily token quota warning"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  </span>
-                )}
-                <span>{tokensPercent}% used</span>
-              </span>
-            </div>
-
-            <p className="font-mono text-2xl font-semibold theme-text-primary tabular-nums">
-              {tokensUsed.toLocaleString()}{' '}
-              <span className="text-sm font-normal theme-text-muted">
-                / {limits.maxTokensPerDay.toLocaleString()}
-              </span>
-            </p>
-
-            <div className="h-2 w-full rounded-full overflow-hidden border theme-border theme-surface">
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.max(tokensUsed > 0 ? 4 : 0, tokensPercent)}%`,
-                  backgroundColor:
-                    tokensPercent >= 90
-                      ? 'var(--status-destructive)'
-                      : tokensPercent >= 75
-                        ? 'var(--status-write)'
-                        : 'var(--accent-primary)'
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="pt-3 border-t theme-border flex items-center justify-between text-xs font-mono theme-text-muted tabular-nums">
-            <span>Daily 00:00 UTC Reset</span>
-            <span className="theme-text-primary">00:00 UTC · {resetDateLabel}</span>
-          </div>
-        </article>
-
-        <article className="rounded-2xl border theme-border theme-elevated p-5 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            {(() => {
-              const hasCriticalProvider = providerRows.some((r) => r.isAtOrAbove90);
-              const hasApproachingProvider = providerRows.some((r) => r.isApproaching90);
-
-              return (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium theme-text-secondary">
-                      <Cpu
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: 'var(--accent-primary)' }}
-                      />
-                      <span>24h Provider Rate Caps</span>
-                      {(hasCriticalProvider || hasApproachingProvider) && (
-                        <span
-                          className="inline-flex items-center shrink-0"
-                          style={{
-                            color: hasCriticalProvider
-                              ? 'var(--status-destructive)'
-                              : 'var(--status-write)'
-                          }}
-                          title="One or more providers are approaching or have reached 90% of their 24h rate cap"
-                          aria-label="Provider rate cap alert"
-                        >
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        </span>
-                      )}
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums"
-                      style={{
-                        color: hasCriticalProvider
-                          ? 'var(--status-destructive)'
-                          : hasApproachingProvider
-                            ? 'var(--status-write)'
-                            : 'var(--status-read)'
-                      }}
-                    >
-                      {hasCriticalProvider
-                        ? '90%+ Alert'
-                        : hasApproachingProvider
-                          ? 'Near 90% Cap'
-                          : '00:00 UTC'}
-                    </span>
-                  </div>
-
-                  <dl className="space-y-3 pt-1">
-                    {providerRows.map((row) => {
-                      const barColor = row.isAtOrAbove90
-                        ? 'var(--status-destructive)'
-                        : row.isApproaching90 || row.usedPercent24h >= 75
-                          ? 'var(--status-write)'
-                          : 'var(--accent-primary)';
-
-                      const textColor = row.isAtOrAbove90
-                        ? 'var(--status-destructive)'
-                        : row.isApproaching90
-                          ? 'var(--status-write)'
-                          : row.used24h > 0
-                            ? 'var(--accent-primary)'
-                            : 'var(--text-primary)';
-
-                      const alertTitle = row.isExhausted
-                        ? `${row.label} has reached 100% of its 24h rate cap`
-                        : row.isAtOrAbove90
-                          ? `Alert: ${row.label} has reached ${row.usedPercent24h}% (≥90%) of its 24h limit`
-                          : `Warning: ${row.label} is approaching 90% (${row.usedPercent24h}% used) of its 24h limit`;
-
-                      return (
-                        <div
-                          key={row.providerKey}
-                          className="space-y-1.5 text-xs font-mono tabular-nums"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="flex items-center gap-1.5 theme-text-secondary truncate">
-                              {row.showWarningAlert && (
-                                <span
-                                  className="inline-flex items-center shrink-0"
-                                  style={{
-                                    color: row.isAtOrAbove90
-                                      ? 'var(--status-destructive)'
-                                      : 'var(--status-write)'
-                                  }}
-                                  title={alertTitle}
-                                  aria-label={alertTitle}
-                                >
-                                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                                </span>
-                              )}
-                              <span className="font-semibold theme-text-primary">{row.label}</span>
-                              <span className="text-[10px] theme-text-muted">
-                                ({row.modelCount} {row.modelCount === 1 ? 'model' : 'models'})
-                              </span>
-                            </dt>
-                            <dd
-                              className="inline-flex items-center gap-1.5 font-semibold shrink-0 text-[11px]"
-                              style={{ color: textColor }}
-                            >
-                              {row.showWarningAlert && (
-                                <span
-                                  className="inline-flex items-center shrink-0"
-                                  title={alertTitle}
-                                  aria-hidden="true"
-                                >
-                                  <AlertCircle className="h-3 w-3 shrink-0" />
-                                </span>
-                              )}
-                              <span>
-                                {row.used24h}/{row.limit24h} used ({row.usedPercent24h}%)
-                              </span>
-                            </dd>
-                          </div>
-
-                          <div
-                            role="progressbar"
-                            aria-label={`${row.label} 24-hour provider usage`}
-                            aria-valuenow={row.usedPercent24h}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            className="h-1.5 w-full rounded-full overflow-hidden border theme-border theme-surface"
-                          >
-                            <div
-                              className="h-full rounded-full transition-all duration-300"
-                              style={{
-                                width: `${Math.max(row.used24h > 0 ? 6 : 0, row.usedPercent24h)}%`,
-                                backgroundColor: barColor
-                              }}
-                            />
-                          </div>
-
-                          {row.showWarningAlert && (
-                            <p
-                              className="flex items-center gap-1 text-[10px] leading-tight"
-                              style={{
-                                color: row.isAtOrAbove90
-                                  ? 'var(--status-destructive)'
-                                  : 'var(--status-write)'
-                              }}
-                            >
-                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                              <span>
-                                {row.isExhausted
-                                  ? '24h limit reached — resets at 00:00 UTC'
-                                  : row.isAtOrAbove90
-                                    ? '90% threshold reached — only ' +
-                                      row.remaining24h +
-                                      ' req left until 00:00 UTC'
-                                    : 'Approaching 90% threshold — ' +
-                                      row.remaining24h +
-                                      ' req remaining'}
-                              </span>
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </dl>
-                </>
-              );
-            })()}
-          </div>
-
-          <div className="pt-3 border-t theme-border flex items-center justify-between text-xs font-mono theme-text-muted tabular-nums">
-            <span>Synced AI Models</span>
-            <span className="theme-text-primary">
-              {models.length > 0 ? `${models.length} models active` : '71 models active'} ·{' '}
-              {limits.maxMessageLength.toLocaleString()} chars max
+        <div className="rounded-xl border theme-border theme-surface p-5 space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium theme-text-secondary">Daily requests</span>
+            <span
+              className="inline-flex items-center gap-1 font-mono text-xs tabular-nums"
+              style={{
+                color:
+                  requestsPercent >= 90
+                    ? 'var(--status-failed-text)'
+                    : requestsPercent >= 80
+                      ? 'var(--status-waiting-text)'
+                      : 'var(--text-muted)'
+              }}
+            >
+              {requestsPercent >= 80 && <AlertTriangle className="h-3 w-3 shrink-0" />}
+              <span>{requestsPercent}% used</span>
             </span>
           </div>
-        </article>
+
+          <p className="font-mono text-2xl font-medium theme-text-primary tabular-nums">
+            {requestsUsed.toLocaleString()}{' '}
+            <span className="text-xs font-normal theme-text-muted">
+              / {limits.maxRequestsPerDay.toLocaleString()}
+            </span>
+          </p>
+
+          <div className="h-1.5 w-full rounded-full overflow-hidden theme-subtle">
+            <div
+              className="h-full rounded-full transition-[width] duration-200"
+              style={{
+                width: `${Math.max(requestsUsed > 0 ? 3 : 0, requestsPercent)}%`,
+                backgroundColor:
+                  requestsPercent >= 90
+                    ? 'var(--status-failed-text)'
+                    : requestsPercent >= 75
+                      ? 'var(--status-waiting-text)'
+                      : 'var(--accent)'
+              }}
+            />
+          </div>
+
+          <p className="text-[11px] font-mono theme-text-muted tabular-nums">
+            Burst cap {limits.maxRequestsPerMinute} req/min · Resets 00:00 UTC
+          </p>
+        </div>
+
+        <div className="rounded-xl border theme-border theme-surface p-5 space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium theme-text-secondary">Daily tokens</span>
+            <span
+              className="inline-flex items-center gap-1 font-mono text-xs tabular-nums"
+              style={{
+                color:
+                  tokensPercent >= 90
+                    ? 'var(--status-failed-text)'
+                    : tokensPercent >= 80
+                      ? 'var(--status-waiting-text)'
+                      : 'var(--text-muted)'
+              }}
+            >
+              {tokensPercent >= 80 && <AlertTriangle className="h-3 w-3 shrink-0" />}
+              <span>{tokensPercent}% used</span>
+            </span>
+          </div>
+
+          <p className="font-mono text-2xl font-medium theme-text-primary tabular-nums">
+            {tokensUsed.toLocaleString()}{' '}
+            <span className="text-xs font-normal theme-text-muted">
+              / {limits.maxTokensPerDay.toLocaleString()}
+            </span>
+          </p>
+
+          <div className="h-1.5 w-full rounded-full overflow-hidden theme-subtle">
+            <div
+              className="h-full rounded-full transition-[width] duration-200"
+              style={{
+                width: `${Math.max(tokensUsed > 0 ? 3 : 0, tokensPercent)}%`,
+                backgroundColor:
+                  tokensPercent >= 90
+                    ? 'var(--status-failed-text)'
+                    : tokensPercent >= 75
+                      ? 'var(--status-waiting-text)'
+                      : 'var(--accent)'
+              }}
+            />
+          </div>
+
+          <p className="text-[11px] font-mono theme-text-muted tabular-nums">
+            Cycle {resetDateLabel} · {limits.maxMessageLength.toLocaleString()} chars max per prompt
+          </p>
+        </div>
+      </section>
+
+      <section
+        aria-label="24-hour provider rate caps"
+        className="rounded-xl border theme-border theme-surface overflow-hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b theme-border theme-subtle px-5 py-3">
+          <h2 className="text-xs font-medium theme-text-primary">
+            24-hour rate caps
+          </h2>
+          <span
+            className="font-mono text-[11px] tabular-nums"
+            style={{
+              color: hasCriticalProvider
+                ? 'var(--status-destructive)'
+                : hasApproachingProvider
+                  ? 'var(--status-write)'
+                  : 'var(--text-muted)'
+            }}
+          >
+            {hasCriticalProvider
+              ? '90%+ cap alert'
+              : hasApproachingProvider
+                ? 'Near 90% cap'
+                : `${models.length > 0 ? models.length : 71} models · Resets 00:00 UTC`}
+          </span>
+        </div>
+
+        <div className="divide-y theme-border">
+          {providerRows.map((row) => {
+            const barColor = row.isAtOrAbove90
+              ? 'var(--status-destructive)'
+              : row.isApproaching90 || row.usedPercent24h >= 75
+                ? 'var(--status-write)'
+                : 'var(--accent-primary)';
+
+            const textColor = row.isAtOrAbove90
+              ? 'var(--status-destructive)'
+              : row.isApproaching90
+                ? 'var(--status-write)'
+                : 'var(--text-primary)';
+
+            return (
+              <div
+                key={row.providerKey}
+                className="px-5 py-3.5 grid grid-cols-1 sm:grid-cols-12 items-center gap-3 text-xs"
+              >
+                <div className="sm:col-span-3 flex items-baseline gap-2 min-w-0">
+                  <span className="font-mono font-medium theme-text-primary">{row.label}</span>
+                  <span className="font-mono text-[11px] theme-text-muted tabular-nums">
+                    {row.modelCount} {row.modelCount === 1 ? 'model' : 'models'}
+                  </span>
+                </div>
+
+                <div className="sm:col-span-5">
+                  <div
+                    role="progressbar"
+                    aria-label={`${row.label} 24-hour provider usage`}
+                    aria-valuenow={row.usedPercent24h}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="h-1.5 w-full rounded-full overflow-hidden theme-subtle"
+                  >
+                    <div
+                      className="h-full rounded-full transition-[width] duration-200"
+                      style={{
+                        width: `${Math.max(row.used24h > 0 ? 4 : 0, row.usedPercent24h)}%`,
+                        backgroundColor: barColor
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-4 flex items-center justify-between sm:justify-end gap-2 font-mono text-[11px] tabular-nums">
+                  {row.showWarningAlert && (
+                    <span
+                      className="inline-flex items-center gap-1"
+                      style={{
+                        color: row.isAtOrAbove90
+                          ? 'var(--status-destructive)'
+                          : 'var(--status-write)'
+                      }}
+                    >
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      <span>{row.isExhausted ? 'Limit reached' : `${row.remaining24h} left`}</span>
+                    </span>
+                  )}
+                  <span style={{ color: textColor }}>
+                    {row.used24h}/{row.limit24h} ({row.usedPercent24h}%)
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       {dataActionError && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-xl border theme-elevated px-4 py-3 text-xs font-mono"
+          className="flex items-center gap-2 rounded-lg border theme-elevated px-4 py-3 text-xs font-mono"
           style={{
             borderColor: 'var(--status-destructive)',
             color: 'var(--status-destructive)'
@@ -685,121 +553,94 @@ export function GovernanceView({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <section
-          aria-label="Conversation History Reset"
-          className="rounded-2xl border theme-border theme-elevated p-6 flex flex-col justify-between space-y-5"
-        >
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold theme-text-primary">
-                Conversation History — Clear All Threads
-              </h2>
-              <span className="rounded-md border theme-border theme-surface px-2.5 py-0.5 font-mono text-[11px] theme-text-secondary tabular-nums whitespace-nowrap shrink-0">
-                {chatCount} active {chatCount === 1 ? 'thread' : 'threads'}
-              </span>
-            </div>
-
+      <section
+        aria-label="Data controls"
+        className="rounded-xl border theme-border theme-surface divide-y theme-border overflow-hidden"
+      >
+        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-xl">
+            <h2 className="text-sm font-semibold theme-text-primary">
+              Clear conversation history
+            </h2>
             <p className="text-xs theme-text-secondary leading-relaxed">
-              Perform a one-click conversation reset that wipes all local and cloud chat history while preserving your connected Google Workspace skills, audit trail, and account profile.
+              Remove all {chatCount} active {chatCount === 1 ? 'thread' : 'threads'} across local and cloud storage while keeping your connectors, audit trail, and profile.
             </p>
-          </div>
-
-          {clearChatsNotice && (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-xl border theme-border theme-canvas px-3.5 py-2.5 text-xs font-mono"
-              style={{ color: 'var(--status-read)' }}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>{clearChatsNotice}</span>
-            </div>
-          )}
-
-          <div className="pt-3 border-t theme-border flex items-center justify-between gap-4">
-            <span className="font-mono text-[11px] theme-text-muted">
-              Preserves profile &amp; connectors
-            </span>
-
-            <button
-              type="button"
-              disabled={clearingChats}
-              onClick={handleClearConversationsClick}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border theme-border theme-surface px-4 text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <RotateCcw
-                className={`h-3.5 w-3.5 shrink-0 ${clearingChats ? 'animate-spin' : ''}`}
-                style={{ color: 'var(--accent-primary)' }}
-              />
-              <span>{clearingChats ? 'Clearing Conversations…' : 'Clear All Conversations'}</span>
-            </button>
-          </div>
-        </section>
-
-        <section
-          aria-label="My Data and Revoke Workspace Access"
-          className="rounded-2xl border theme-border theme-elevated p-6 flex flex-col justify-between space-y-5"
-        >
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2
-                className="font-display text-base font-semibold"
-                style={{ color: 'var(--status-destructive)' }}
+            {clearChatsNotice && (
+              <p
+                role="status"
+                className="flex items-center gap-1.5 pt-1 text-xs font-mono"
+                style={{ color: 'var(--status-read)' }}
               >
-                My Data &amp; Revoke Workspace Access
-              </h2>
-              <span className="rounded-md border theme-border theme-surface px-2.5 py-0.5 font-mono text-[11px] theme-text-secondary whitespace-nowrap shrink-0">
-                Full Account Reset
-              </span>
-            </div>
-
-            <p className="text-xs theme-text-secondary leading-relaxed">
-              Permanently deletes all chat sessions, messages, pending confirmation records, and audit logs, resets daily usage counters, and revokes any active Google Workspace OAuth token.
-            </p>
-          </div>
-
-          <div className="pt-3 border-t theme-border flex flex-wrap items-center justify-between gap-3">
-            <span className="font-mono text-[11px] theme-text-muted">
-              {hasGoogleToken ? 'OAuth token active' : 'No OAuth token cached'}
-            </span>
-
-            {!confirmDeleteStep ? (
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteStep(true)}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border theme-border theme-surface px-4 text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <Trash2
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--status-destructive)' }}
-                />
-                <span>Revoke &amp; Delete My Data</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => setConfirmDeleteStep(false)}
-                  className="inline-flex h-10 items-center justify-center rounded-xl border theme-border theme-surface px-3.5 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={handleConfirmPurge}
-                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
-                  style={{ backgroundColor: 'var(--status-destructive)' }}
-                >
-                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>{deleting ? 'Purging All Data…' : 'Confirm Permanent Deletion'}</span>
-                </button>
-              </div>
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{clearChatsNotice}</span>
+              </p>
             )}
           </div>
-        </section>
-      </div>
+
+          <button
+            type="button"
+            disabled={clearingChats}
+            onClick={handleClearConversationsClick}
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-surface theme-hover px-3.5 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <RotateCcw
+              className={`h-3.5 w-3.5 shrink-0 ${clearingChats ? 'animate-spin' : ''}`}
+              strokeWidth={1.75}
+            />
+            <span>{clearingChats ? 'Clearing…' : 'Clear conversations'}</span>
+          </button>
+        </div>
+
+        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-xl">
+            <h2
+              className="text-sm font-semibold"
+              style={{ color: 'var(--status-destructive)' }}
+            >
+              Delete workspace data &amp; revoke access
+            </h2>
+            <p className="text-xs theme-text-secondary leading-relaxed">
+              Permanently erase all sessions, messages, approvals, and audit records, reset daily counters, and revoke{' '}
+              {hasGoogleToken ? 'your active Google OAuth token' : 'cached OAuth tokens'}.
+            </p>
+          </div>
+
+          {!confirmDeleteStep ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteStep(true)}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-surface theme-hover px-3.5 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
+            >
+              <Trash2
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--status-destructive)' }}
+                strokeWidth={1.75}
+              />
+              <span>Delete my data</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteStep(false)}
+                className="inline-flex h-9 items-center justify-center rounded-lg border theme-border theme-surface theme-hover px-3 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmPurge}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-danger px-3.5 text-xs font-medium whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>{deleting ? 'Deleting…' : 'Confirm deletion'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

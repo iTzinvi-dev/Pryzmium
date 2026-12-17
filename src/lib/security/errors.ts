@@ -257,6 +257,21 @@ export function normalizeToAppError(err: unknown): AppError {
   }
 
   if (
+    lower.includes('specialist orchestrator') ||
+    lower.includes('gateway error') ||
+    lower.includes('upstream') ||
+    lower.includes('no ai gateway api keys')
+  ) {
+    return new AppError({
+      code: 'UPSTREAM_PROVIDER_ERROR',
+      statusCode: 502,
+      title: 'Upstream Provider Gateway Error (502)',
+      message: rawMsg || 'The selected model provider returned an upstream gateway error.',
+      hint: 'Switch to another active model in the Model Selector or retry shortly.'
+    });
+  }
+
+  if (
     lower.includes('401') ||
     lower.includes('403') ||
     lower.includes('unauthorized') ||
@@ -268,16 +283,6 @@ export function normalizeToAppError(err: unknown): AppError {
       'AUTH_TOKEN_EXPIRED',
       'Reconnect Google Workspace in the Connectors tab or sign in again.'
     );
-  }
-
-  if (lower.includes('gateway error') || lower.includes('upstream')) {
-    return new AppError({
-      code: 'UPSTREAM_PROVIDER_ERROR',
-      statusCode: 502,
-      title: 'Upstream Provider Gateway Error (502)',
-      message: rawMsg || 'The selected model provider returned an upstream gateway error.',
-      hint: 'Switch to another active model in the Model Selector or retry shortly.'
-    });
   }
 
   return new AppError({

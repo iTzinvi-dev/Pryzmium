@@ -12,9 +12,27 @@ if (typeof net.setDefaultAutoSelectFamily === 'function') {
 }
 import {
   getProviderHealthStatus,
-  MODEL_ALLOWLIST,
-  ModelProvider
+  ModelProvider,
+  ModelRegistryEntry
 } from './src/lib/models/registry.ts';
+import {
+  createTemporaryActivityRun,
+  finalizeTemporaryActivityRun,
+  getTemporaryActivityRunForUser,
+  listTemporaryActivityRunsForChat,
+  upsertActivityRunStep
+} from './src/server/orchestrator/activityStore.ts';
+import {
+  getCachedLiveModelCatalog,
+  getLiveMergedModelCatalog,
+  sanitizeModelDescription,
+  sanitizeModelDisplayLabel
+} from './src/server/orchestrator/liveModelCatalog.ts';
+import {
+  getConfiguredProvidersList,
+  isProviderConfiguredOnServer
+} from './src/server/orchestrator/modelRegistry.ts';
+import { warmOrchestratorClassifier } from './src/server/orchestrator/nonLlmRouter.ts';
 import {
   buildClearSessionCookieHeader,
   buildContentSecurityPolicyHeader,
@@ -225,7 +243,7 @@ function verifyPasswordScrypt(password: string, salt: string, expectedHash: stri
   return crypto.timingSafeEqual(a, b);
 }
 
-function buildModelsListForUser(uid?: string) {
+function buildModelsListForUser(uid?: string, catalogOverride?: ModelRegistryEntry[]) {
   const snapshot = uid
     ? getUserModelUsageSnapshot(uid)
     : {
@@ -240,7 +258,41 @@ function buildModelsListForUser(uid?: string) {
         } as Record<ModelProvider, number>
       };
 
-  return MODEL_ALLOWLIST.map((m) => {
+  const configuredProviders = getConfiguredProvidersList();
+  const hasAnyConfiguredProvider = configuredProviders.length > 0;
+  const hasAnyHealthyProvider = hasAnyConfiguredProvider
+    ? configuredProviders.some((p) => getProviderHealthStatus(p) === 'active')
+    : (['groq', 'openrouter', 'xkiro', 'gemini'] as ModelProvider[]).some(
+        (p) => getProviderHealthStatus(p) === 'active'
+      );
+
+  const catalog = catalogOverride || getCachedLiveModelCatalog();
+
+  return catalog.map((m) => {
+    const cleanLabel = sanitizeModelDisplayLabel(m.label);
+    const cleanBestFor = sanitizeModelDescription(m.bestFor);
+    const cleanDescription = sanitizeModelDescription(m.description);
+
+    if (m.isAutoOrchestrator) {
+      const totalCap24h = RATE_LIMIT_CONFIG.maxRequestsPerDay;
+      const remaining24h = Math.max(0, totalCap24h - snapshot.requestsToday);
+      const effectiveStatus: 'active' | 'downtime' =
+        !hasAnyHealthyProvider || remaining24h <= 0 ? 'downtime' : 'active';
+
+      return {
+        ...m,
+        label: cleanLabel,
+        bestFor: cleanBestFor,
+        description: cleanDescription,
+        dailyLimit24h: totalCap24h,
+        remaining24h,
+        providerLimit24h: totalCap24h,
+        providerRemaining24h: remaining24h,
+        configuredOnServer: hasAnyConfiguredProvider,
+        providerStatus: effectiveStatus
+      };
+    }
+
     const providerCap24h = PROVIDER_DAILY_LIMITS_24H[m.provider] ?? m.dailyLimit24h;
     const effectiveModelLimit24h = providerCap24h;
     const usedByModel = snapshot.modelCountsToday[m.id] || 0;
@@ -249,16 +301,20 @@ function buildModelsListForUser(uid?: string) {
     const remaining24h = Math.max(0, effectiveModelLimit24h - effectiveUsed);
     const providerRemaining24h = Math.max(0, providerCap24h - usedByProvider);
     const providerHealth = getProviderHealthStatus(m.provider);
+    const configured = isProviderConfiguredOnServer(m.provider);
     const effectiveStatus: 'active' | 'downtime' =
       providerHealth === 'downtime' || remaining24h <= 0 ? 'downtime' : 'active';
 
     return {
       ...m,
+      label: cleanLabel,
+      bestFor: cleanBestFor,
+      description: cleanDescription,
       dailyLimit24h: effectiveModelLimit24h,
       remaining24h,
       providerLimit24h: providerCap24h,
       providerRemaining24h,
-      configuredOnServer: true,
+      configuredOnServer: configured,
       providerStatus: effectiveStatus
     };
   });
@@ -298,7 +354,13 @@ const ChatRequestSchema = z.object({
     .default([]),
   connectedProviders: z
     .array(z.enum(ALL_CONNECTOR_IDS))
-    .default(DEFAULT_ENABLED_CONNECTORS)
+    .default(DEFAULT_ENABLED_CONNECTORS),
+  chatId: z.string().trim().min(1).max(128).optional(),
+  runId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{6,80}$/)
+    .optional()
 });
 
 const ConfirmActionSchema = z.object({
@@ -748,9 +810,12 @@ app.use(express.json({ limit: '256kb' }));
     }
 
     const snapshot = getUserModelUsageSnapshot(verified.uid);
+    const liveCatalog = await getLiveMergedModelCatalog({
+      forceRefresh: req.query.refresh === '1'
+    });
 
     res.json({
-      models: buildModelsListForUser(verified.uid),
+      models: buildModelsListForUser(verified.uid, liveCatalog),
       tools: ALL_TOOLS.map((t) => ({
         name: t.name,
         connector: t.connector,
@@ -909,7 +974,7 @@ app.use(express.json({ limit: '256kb' }));
         return;
       }
 
-      const { uid, modelId, message, history, connectedProviders } = parsed.data;
+      const { uid, modelId, message, history, connectedProviders, chatId, runId } = parsed.data;
 
       if (!enforceRateLimitBucket(req, res, 'chat', uid)) {
         return;
@@ -962,20 +1027,44 @@ app.use(express.json({ limit: '256kb' }));
           ? authHeader.slice(7).trim()
           : null;
 
+      const activeRun = createTemporaryActivityRun({
+        uid,
+        chatId,
+        requestedModelId: modelId,
+        runId
+      });
+
       const result = await runBoundedAgentLoop({
         uid,
         requestedModelId: modelId,
         history,
         userMessage: message,
         connectedProviders: connectedProviders as ConnectorId[],
-        googleAccessToken
+        googleAccessToken,
+        onActivity: (step) => {
+          upsertActivityRunStep(activeRun.runId, step);
+        }
+      });
+
+      finalizeTemporaryActivityRun(activeRun.runId, 'completed', {
+        thinkingSummary: result.thinkingSummary
       });
 
       const additionalTokens = Math.max(0, result.tokensUsed - estimatedInputTokens);
       addActualTokenUsage(uid, additionalTokens);
       const updatedSnapshot = getUserModelUsageSnapshot(uid);
 
+      const compactTelemetry = {
+        domain: result.orchestrator.domain,
+        provider: result.orchestrator.provider,
+        model: result.orchestrator.model,
+        latencyMs: result.orchestrator.latencyMs,
+        groundedSourcesCount: result.orchestrator.groundedSourcesCount
+      };
+      res.setHeader('x-pryzmium-orchestrator', JSON.stringify(compactTelemetry));
+
       res.json({
+        runId: activeRun.runId,
         reply: result.reply,
         usedModelId: result.usedModelId,
         fallbackNotice: result.fallbackNotice,
@@ -983,6 +1072,9 @@ app.use(express.json({ limit: '256kb' }));
         toolTraces: result.toolTraces,
         auditEntries: result.auditEntries,
         pendingAction: result.pendingAction,
+        orchestrator: result.orchestrator,
+        activitySteps: result.activitySteps,
+        ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
         quota: {
           ...quota,
           requestsToday: updatedSnapshot.requestsToday,
@@ -999,6 +1091,243 @@ app.use(express.json({ limit: '256kb' }));
         models: buildModelsListForUser(uidOnErr)
       });
     }
+  });
+
+  app.post('/api/chat/stream', async (req, res) => {
+    const parsed = ChatRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const formattedIssues = parsed.error.issues
+        .map((i) => `${i.path.join('.') || 'payload'}: ${i.message}`)
+        .join(' | ');
+      sendCustomError(
+        req,
+        res,
+        createValidationError(
+          `Invalid request payload: ${formattedIssues}`,
+          'Ensure your prompt is between 1 and 16,000 characters and a valid AI model is selected.'
+        )
+      );
+      return;
+    }
+
+    const { uid, modelId, message, history, connectedProviders, chatId, runId } = parsed.data;
+
+    if (!enforceRateLimitBucket(req, res, 'chat', uid)) {
+      return;
+    }
+
+    const idCheck = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      expectedUid: uid,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!idCheck.valid) {
+      sendCustomError(
+        req,
+        res,
+        createAuthError(
+          idCheck.reason || 'Authentication verification failed.',
+          'AUTH_TOKEN_EXPIRED',
+          'Your session token expired or did not match your UID. Sign out and sign back in.'
+        )
+      );
+      return;
+    }
+
+    const estimatedInputTokens = Math.ceil(
+      (message.length + JSON.stringify(history).length) / 4
+    );
+    const quota = checkAndConsumeRateLimit(uid, modelId, estimatedInputTokens);
+    if (!quota.allowed) {
+      sendCustomError(
+        req,
+        res,
+        createRateLimitError({
+          message: quota.reason || 'Rate limit exceeded.',
+          retryAfterSec: quota.retryAfterSec,
+          isQuota: true,
+          hint: 'Open the Model Selector to pick another active model with remaining 24-hour quota, or wait until 00:00 UTC reset.'
+        }),
+        {
+          quota,
+          models: buildModelsListForUser(uid)
+        }
+      );
+      return;
+    }
+
+    const authHeader = req.headers.authorization;
+    const googleAccessToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : null;
+
+    const activeRun = createTemporaryActivityRun({
+      uid,
+      chatId,
+      requestedModelId: modelId,
+      runId
+    });
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    let streamClosed = false;
+    req.on('close', () => {
+      streamClosed = true;
+    });
+
+    const writeSseEvent = (eventName: string, payload: unknown) => {
+      if (streamClosed || res.writableEnded) return;
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const heartbeatTimer = setInterval(() => {
+      if (!streamClosed && !res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 10_000);
+
+    writeSseEvent('run_started', {
+      runId: activeRun.runId,
+      startedAtMs: activeRun.startedAtMs,
+      requestedModelId: modelId
+    });
+
+    try {
+      const result = await runBoundedAgentLoop({
+        uid,
+        requestedModelId: modelId,
+        history,
+        userMessage: message,
+        connectedProviders: connectedProviders as ConnectorId[],
+        googleAccessToken,
+        onActivity: (step) => {
+          upsertActivityRunStep(activeRun.runId, step);
+          writeSseEvent('activity', {
+            runId: activeRun.runId,
+            step
+          });
+        }
+      });
+
+      finalizeTemporaryActivityRun(activeRun.runId, 'completed', {
+        thinkingSummary: result.thinkingSummary
+      });
+
+      const additionalTokens = Math.max(0, result.tokensUsed - estimatedInputTokens);
+      addActualTokenUsage(uid, additionalTokens);
+      const updatedSnapshot = getUserModelUsageSnapshot(uid);
+
+      writeSseEvent('result', {
+        runId: activeRun.runId,
+        reply: result.reply,
+        usedModelId: result.usedModelId,
+        fallbackNotice: result.fallbackNotice,
+        tokensUsed: result.tokensUsed,
+        toolTraces: result.toolTraces,
+        auditEntries: result.auditEntries,
+        pendingAction: result.pendingAction,
+        orchestrator: result.orchestrator,
+        activitySteps: result.activitySteps,
+        ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
+        quota: {
+          ...quota,
+          requestsToday: updatedSnapshot.requestsToday,
+          tokensToday: updatedSnapshot.tokensToday,
+          modelCountsToday: updatedSnapshot.modelCountsToday,
+          providerCountsToday: updatedSnapshot.providerCountsToday
+        },
+        models: buildModelsListForUser(uid)
+      });
+    } catch (err) {
+      finalizeTemporaryActivityRun(activeRun.runId, 'error');
+      console.error('[/api/chat/stream Error]:', redactSensitiveData(err));
+      const appErr = normalizeToAppError(err);
+      const serialized = appErr.toJSON(req.originalUrl || '/api/chat/stream');
+      writeSseEvent('error', {
+        runId: activeRun.runId,
+        ...serialized,
+        models: buildModelsListForUser(uid)
+      });
+    } finally {
+      clearInterval(heartbeatTimer);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
+  app.get('/api/runs/:runId', async (req, res) => {
+    const runId = typeof req.params.runId === 'string' ? req.params.runId.trim() : '';
+    if (!runId || !/^[a-zA-Z0-9_-]{6,80}$/.test(runId)) {
+      sendCustomError(req, res, createValidationError('Invalid activity run identifier.'));
+      return;
+    }
+
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      sendCustomError(
+        req,
+        res,
+        createAuthError(
+          verified.reason || 'Sign in to view activity run memory.',
+          'AUTH_REQUIRED'
+        )
+      );
+      return;
+    }
+
+    const run = getTemporaryActivityRunForUser(runId, verified.uid);
+    if (!run) {
+      sendCustomError(
+        req,
+        res,
+        createNotFoundError('Activity run not found or expired from temporary memory.')
+      );
+      return;
+    }
+
+    res.json({ ok: true, run });
+  });
+
+  app.get('/api/chats/:chatId/runs', async (req, res) => {
+    const chatId = typeof req.params.chatId === 'string' ? req.params.chatId.trim() : '';
+    if (!chatId || !/^[a-zA-Z0-9_-]{1,128}$/.test(chatId)) {
+      sendCustomError(req, res, createValidationError('Invalid chat identifier.'));
+      return;
+    }
+
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      sendCustomError(
+        req,
+        res,
+        createAuthError(
+          verified.reason || 'Sign in to view chat activity run memory.',
+          'AUTH_REQUIRED'
+        )
+      );
+      return;
+    }
+
+    const runs = listTemporaryActivityRunsForChat(chatId, verified.uid);
+    res.json({ ok: true, runs });
   });
 
   app.post('/api/actions/confirm', async (req, res) => {
@@ -1487,7 +1816,16 @@ app.use(express.json({ limit: '256kb' }));
   });
 
 async function startServer() {
+  const existingEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY?.trim();
+  if (!existingEncryptionKey || existingEncryptionKey.length < 32) {
+    process.env.TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
+    console.warn(
+      '[Pryzmium Security] TOKEN_ENCRYPTION_KEY was not set; generated an ephemeral 256-bit key for this server process.'
+    );
+  }
   assertCryptoConfiguration();
+  void warmOrchestratorClassifier();
+  void getLiveMergedModelCatalog().catch(() => {});
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

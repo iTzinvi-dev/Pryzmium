@@ -69,10 +69,12 @@ import {
   useState
 } from 'react';
 import { List, RowComponentProps, useDynamicRowHeight, useListRef } from 'react-window';
+import { AgentActivityTimeline } from './components/AgentActivityTimeline.tsx';
 import { AuditLogView } from './components/AuditLogView.tsx';
 import { ChatErrorBanner, ChatErrorState } from './components/ChatErrorBanner.tsx';
 import { ConfirmActionCard } from './components/ConfirmActionCard.tsx';
 import { ConnectionsView } from './components/ConnectionsView.tsx';
+import { DiffCodeView, isUnifiedDiffBlock } from './components/DiffCodeView.tsx';
 import { GovernanceView } from './components/GovernanceView.tsx';
 import { LegalSecurityModal, LegalTabId } from './components/LegalSecurityModal.tsx';
 import { CookieConsentBanner } from './components/legal/CookieConsentBanner.jsx';
@@ -80,6 +82,14 @@ import { LegalHub } from './components/legal/LegalHub.jsx';
 import { ModelSelectorModal } from './components/ModelSelectorModal.tsx';
 import { PryzmiumLogo } from './components/PryzmiumLogo.tsx';
 import { useLegalStore } from './store/useLegalStore.js';
+import {
+  ACTIVITY_TRACE_LINE_PREFIX,
+  encodeActivityIntoToolTraceSummary,
+  extractActivityFromToolTraceSummary,
+  parseActivityStepsCompact,
+  subscribeChatTemporaryActivityRuns,
+  syncTemporaryActivityRunToFirebase
+} from './lib/firebase/activity-memory.ts';
 import {
   db,
   DEFAULT_LOCAL_CONNECTORS,
@@ -109,15 +119,18 @@ import {
   CHAT_REQUEST_TIMEOUT_MS,
   ChatNetworkError,
   ChatRequestPayloadSchema,
-  fetchChatWithTimeout,
-  formatZodValidationBanner
+  formatZodValidationBanner,
+  streamChatWithActivity
 } from './lib/network/chat-client.ts';
 import {
+  AgentActivityRunDoc,
+  AgentActivityStep,
   AuditLogDoc,
   ChatMessageDoc,
   ChatSessionDoc,
   ConnectorId,
   ModelInfo,
+  OrchestratorMeta,
   PendingActionDoc,
   ThemeMode,
   ToolInfo,
@@ -148,6 +161,20 @@ interface SharedChatSnapshot {
 }
 
 const PUBLIC_SHARES_STORAGE_KEY = 'vektor_public_shares_v1';
+const HIDDEN_MODEL_ID = 'pryzmium/hidden';
+
+function formatModelDisplayLabel(label?: string): string | undefined {
+  if (!label) return undefined;
+  const cleaned = label
+    .replace(/:free\b/gi, '')
+    .replace(/\s*\(\s*(?:xkiro|free)\s*\)/gi, '')
+    .replace(/\s+via\s+xkiro\b/gi, '')
+    .replace(/\s+-\s*free\b/gi, '')
+    .replace(/\s+free$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || undefined;
+}
 
 function saveLocalSharedSnapshot(snapshot: SharedChatSnapshot): void {
   try {
@@ -234,7 +261,7 @@ function sanitizeAssistantOutput(rawContent: string): string {
     .trim();
 }
 
-const DEFAULT_GEMINI_FREE_MODEL_ID = 'gemini-3.8-flash';
+const DEFAULT_GEMINI_FREE_MODEL_ID = 'pryzmium/orchestrator-auto';
 
 function normalizeWorkspaceModelId(rawModelId?: string | null): string {
   if (!rawModelId || typeof rawModelId !== 'string') {
@@ -247,9 +274,15 @@ function normalizeWorkspaceModelId(rawModelId?: string | null): string {
     trimmed === 'openrouter/google/gemini-flash-1.5:free' ||
     trimmed.includes('gemini-1.5') ||
     trimmed.includes('gemini-pro-1.5') ||
-    trimmed.includes('gemini-flash-1.5')
+    trimmed.includes('gemini-flash-1.5') ||
+    trimmed.includes('gemini-2.5') ||
+    trimmed.includes('llama-3.1-8b-instant') ||
+    trimmed.includes('llama-3.3-70b-versatile')
   ) {
     return DEFAULT_GEMINI_FREE_MODEL_ID;
+  }
+  if (trimmed === 'gemini-3.8-flash' || trimmed === 'gemini/gemini-3.8-flash') {
+    return 'gemini-4-hydrogen';
   }
   return trimmed;
 }
@@ -510,7 +543,7 @@ function resolveMessageToolStatuses(
     const lines = msg.toolTraceSummary
       .split('\n')
       .map((line) => line.trim())
-      .filter(Boolean);
+      .filter((line) => line && !line.startsWith(ACTIVITY_TRACE_LINE_PREFIX));
 
     for (const line of lines) {
       const parts = line.split('·').map((part) => part.trim());
@@ -639,43 +672,47 @@ function renderToolStatusBadge(
   const statusStyles: Record<
     ToolVisualStatus,
     {
-      color: string;
+      pillClass: string;
       icon: ReactNode;
     }
   > = {
     executing: {
-      color: 'var(--accent-primary)',
-      icon: <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+      pillClass: 'status-pill-neutral',
+      icon: <Loader2 className="h-3 w-3 animate-spin shrink-0 theme-accent-text" />
     },
     'awaiting approval': {
-      color: 'var(--status-write)',
+      pillClass: 'status-pill-waiting',
       icon: <Clock className="h-3 w-3 shrink-0" />
     },
     success: {
-      color: 'var(--status-read)',
+      pillClass: 'status-pill-success',
       icon: <CheckCircle2 className="h-3 w-3 shrink-0" />
     },
     failed: {
-      color: 'var(--status-destructive)',
+      pillClass: 'status-pill-failed',
       icon: <XCircle className="h-3 w-3 shrink-0" />
     }
   };
 
   const current = statusStyles[status];
-  const isExecuting = status === 'executing';
+  const displayLabel =
+    status === 'executing'
+      ? 'Running'
+      : status === 'awaiting approval'
+        ? 'Waiting approval'
+        : status === 'success'
+          ? 'Completed'
+          : 'Failed';
 
   return (
-    <span className="inline-flex items-center gap-1.5 shrink-0">
+    <span className="inline-flex items-center gap-2 shrink-0">
       <span
         role="status"
         aria-label={`Tool status: ${status}`}
-        className={`inline-flex items-center gap-1 rounded-md border theme-border theme-elevated px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap shrink-0 transition-opacity duration-200 ${
-          isExecuting ? 'animate-tool-processing' : ''
-        }`}
-        style={{ color: current.color }}
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${current.pillClass}`}
       >
         {current.icon}
-        <span>{status}</span>
+        <span>{displayLabel}</span>
       </span>
 
       {status === 'failed' && options?.onRetry && (
@@ -684,13 +721,12 @@ function renderToolStatusBadge(
           disabled={options.isRetrying}
           onClick={options.onRetry}
           title="Re-trigger this tool call with its original arguments"
-          className="inline-flex items-center gap-1 rounded-md border theme-border theme-surface px-2 py-0.5 font-mono text-[10px] font-semibold theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-md border theme-border theme-elevated theme-hover px-2 py-0.5 font-mono text-[11px] font-medium theme-text-primary whitespace-nowrap shrink-0 disabled:opacity-50"
         >
           <RotateCcw
             className={`h-2.5 w-2.5 shrink-0 ${options.isRetrying ? 'animate-spin' : ''}`}
-            style={{ color: 'var(--accent-primary)' }}
           />
-          <span>Retry Tool</span>
+          <span>Retry</span>
         </button>
       )}
     </span>
@@ -1224,6 +1260,7 @@ function downloadCodeAsFile(filename: string, code: string): void {
 function renderStructuredMessageContent(params: {
   messageId: string;
   segments: MessageSegment[];
+  fullMessageText?: string;
   toolStatusLookup?: Map<string, ToolVisualStatus>;
   onRetryByToolName?: Map<string, () => void>;
   copiedKey: string | null;
@@ -1233,6 +1270,7 @@ function renderStructuredMessageContent(params: {
   const {
     messageId,
     segments,
+    fullMessageText,
     toolStatusLookup,
     onRetryByToolName,
     copiedKey,
@@ -1242,12 +1280,27 @@ function renderStructuredMessageContent(params: {
   let codeBlockCounter = 0;
 
   return (
-    <div className="mt-3.5 space-y-3.5 text-sm theme-text-primary leading-relaxed">
+    <div className="mt-3.5 space-y-3.5 text-[15px] theme-text-primary leading-relaxed">
       {segments.map((segment, index) => {
         if (segment.type === 'code') {
           codeBlockCounter += 1;
           const blockCopyKey = `code_${messageId}_${codeBlockCounter}`;
           const isBlockCopied = copiedKey === blockCopyKey;
+
+          if (isUnifiedDiffBlock(segment.code, segment.language)) {
+            return (
+              <DiffCodeView
+                key={`${messageId}_diff_${index}`}
+                code={segment.code}
+                language={segment.language}
+                contextText={fullMessageText}
+                isCopied={isBlockCopied}
+                onCopy={() => onCopy(blockCopyKey, segment.code)}
+                onDownload={downloadCodeAsFile}
+              />
+            );
+          }
+
           const codeLines = segment.code.split('\n');
           const { html: highlightedHtml, detectedLanguage } = highlightCodeSegment(
             segment.code,
@@ -1266,19 +1319,16 @@ function renderStructuredMessageContent(params: {
               key={`${messageId}_seg_${index}`}
               className="overflow-hidden rounded-xl border theme-border theme-canvas"
             >
-              <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b theme-border theme-surface px-3.5 py-2 text-xs font-mono">
+              <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b theme-border theme-subtle px-3.5 py-2 text-xs font-mono">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Code2
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--accent-primary)' }}
-                  />
-                  <span className="font-semibold uppercase tracking-wider theme-text-primary">
+                  <Code2 className="h-3.5 w-3.5 shrink-0 theme-text-muted" strokeWidth={1.75} />
+                  <span className="font-medium theme-text-primary">
                     {detectedLanguage}
                   </span>
                   <span className="truncate text-[11px] theme-text-secondary">
-                    ({autoFilename})
+                    {autoFilename}
                   </span>
-                  <span className="text-[11px] theme-text-muted shrink-0">
+                  <span className="text-[11px] theme-text-muted shrink-0 tabular-nums">
                     · {codeLines.length} {codeLines.length === 1 ? 'line' : 'lines'}
                   </span>
                 </div>
@@ -1287,21 +1337,21 @@ function renderStructuredMessageContent(params: {
                   <button
                     type="button"
                     onClick={() => onCopy(blockCopyKey, segment.code)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border theme-border theme-elevated px-2.5 py-1 text-[11px] font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
-                    title="Copy only this generated code block"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border theme-border theme-elevated theme-hover px-2.5 text-[11px] font-medium theme-text-primary whitespace-nowrap shrink-0"
+                    title="Copy this code block"
                   >
                     {isBlockCopied ? (
                       <>
                         <Check
-                          className="h-3.5 w-3.5 shrink-0"
+                          className="h-3 w-3 shrink-0"
                           style={{ color: 'var(--status-read)' }}
                         />
-                        <span style={{ color: 'var(--status-read)' }}>Copied Code</span>
+                        <span style={{ color: 'var(--status-read)' }}>Copied</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5 shrink-0 theme-text-secondary" />
-                        <span>Copy Code</span>
+                        <Copy className="h-3 w-3 shrink-0 theme-text-secondary" />
+                        <span>Copy</span>
                       </>
                     )}
                   </button>
@@ -1309,11 +1359,11 @@ function renderStructuredMessageContent(params: {
                   <button
                     type="button"
                     onClick={() => downloadCodeAsFile(autoFilename, segment.code)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border theme-border theme-elevated px-2.5 py-1 text-[11px] font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border theme-border theme-elevated theme-hover px-2.5 text-[11px] font-medium theme-text-primary whitespace-nowrap shrink-0"
                     title={`Download code as ${autoFilename}`}
                     aria-label={`Download code as ${autoFilename}`}
                   >
-                    <Download className="h-3.5 w-3.5 shrink-0 theme-text-secondary" />
+                    <Download className="h-3 w-3 shrink-0 theme-text-secondary" />
                     <span>Download</span>
                   </button>
                 </div>
@@ -1356,6 +1406,7 @@ interface ChatMessageRowData {
   messages: ChatMessageDoc[];
   models: ModelInfo[];
   pendingActionsMap: Record<string, PendingActionDoc>;
+  activityRunsByMessageId: Record<string, AgentActivityRunDoc>;
   isRunningAgent: boolean;
   confirmingActionId: string | null;
   retryingToolKey: string | null;
@@ -1378,6 +1429,7 @@ function VirtualizedChatMessageRow({
   messages,
   models,
   pendingActionsMap,
+  activityRunsByMessageId,
   isRunningAgent,
   confirmingActionId,
   retryingToolKey,
@@ -1400,6 +1452,26 @@ function VirtualizedChatMessageRow({
   const linkedAction = msg.pendingActionId
     ? pendingActionsMap[msg.pendingActionId]
     : undefined;
+  const linkedActivityRun =
+    activityRunsByMessageId[msg.messageId] ||
+    (msg.activityRunId ? activityRunsByMessageId[msg.activityRunId] : undefined);
+  const embeddedActivity = extractActivityFromToolTraceSummary(msg.toolTraceSummary);
+  const resolvedActivitySteps: AgentActivityStep[] =
+    Array.isArray(msg.activitySteps) && msg.activitySteps.length > 0
+      ? msg.activitySteps
+      : linkedActivityRun?.steps && linkedActivityRun.steps.length > 0
+        ? linkedActivityRun.steps
+        : embeddedActivity.steps.length > 0
+          ? embeddedActivity.steps
+          : parseActivityStepsCompact(
+              (msg as unknown as Record<string, unknown>).activitySummary
+            );
+  const resolvedThinkingSummary =
+    (typeof msg.thinkingSummary === 'string' && msg.thinkingSummary.trim()) ||
+    (typeof linkedActivityRun?.thinkingSummary === 'string' &&
+      linkedActivityRun.thinkingSummary.trim()) ||
+    embeddedActivity.thinkingSummary ||
+    undefined;
   const isLatestMessage = index === messages.length - 1;
   const messageToolItems = resolveMessageToolStatuses(msg, {
     isLatestMessage,
@@ -1429,70 +1501,123 @@ function VirtualizedChatMessageRow({
   const isAllCodeCopied = copiedKey === allCodeCopyKey;
   const isFocusedSearchMatch =
     Boolean(searchQuery.trim()) && focusedMatchMessageId === msg.messageId;
-  const matchedModelLabel = models.find((m) => m.id === msg.modelId)?.label;
+  const isHiddenFallbackMessage = msg.modelId === HIDDEN_MODEL_ID;
+  const requestedModelId =
+    msg.orchestratorMeta?.requestedModelId || linkedActivityRun?.requestedModelId;
+  const isPryzmMaskedMessage =
+    !isHiddenFallbackMessage &&
+    (msg.modelId === 'pryzmium/orchestrator-auto' ||
+      msg.orchestratorMeta?.provider === 'pryzm' ||
+      requestedModelId === 'pryzmium/orchestrator-auto');
+  const matchedModelEntry =
+    msg.role === 'assistant' && !isHiddenFallbackMessage
+      ? models.find((m) => m.id === msg.modelId)
+      : undefined;
+  const didSelectedModelRun =
+    msg.role === 'assistant' &&
+    !isHiddenFallbackMessage &&
+    (isPryzmMaskedMessage ||
+      !requestedModelId ||
+      requestedModelId === msg.modelId ||
+      (matchedModelEntry ? matchedModelEntry.providerModelName === requestedModelId : false));
+  const matchedModelLabel =
+    msg.role !== 'assistant' || !didSelectedModelRun
+      ? undefined
+      : isPryzmMaskedMessage
+        ? 'Pryzm 1'
+        : formatModelDisplayLabel(matchedModelEntry?.label);
 
   return (
     <div style={style} {...ariaAttributes} className="px-4 sm:px-6">
       <div className={`mx-auto max-w-3xl ${compactMessages ? 'pb-3' : 'pb-6'}`}>
         <article
-          className={`rounded-2xl border ${compactMessages ? 'p-3.5' : 'p-5'} transition-colors ${
+          className={`rounded-xl border ${compactMessages ? 'p-3.5' : 'p-5'} transition-colors ${
             isFocusedSearchMatch ? 'theme-border-strong' : 'theme-border'
-          } ${msg.role === 'user' ? 'theme-surface ml-6 sm:ml-10' : 'theme-elevated mr-2 sm:mr-4'}`}
+          } ${msg.role === 'user' ? 'theme-msg-user ml-6 sm:ml-10' : 'theme-surface mr-1 sm:mr-3'}`}
         >
-          <header className="flex flex-wrap items-center justify-between gap-2 text-xs theme-text-muted font-mono pb-2.5 border-b theme-border">
-            <span className="font-medium theme-text-secondary">
+          <header className="flex flex-wrap items-center justify-between gap-2 text-xs theme-text-muted pb-2.5 border-b theme-border">
+            <span className="font-semibold theme-text-primary">
               {msg.role === 'user' ? 'You' : 'Pryzmium'}
             </span>
-            {matchedModelLabel && <span>{matchedModelLabel}</span>}
+            {msg.role === 'assistant' && (
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                {msg.orchestratorMeta ? (
+                  <span className="theme-text-muted tabular-nums">
+                    {[
+                      matchedModelLabel,
+                      `${msg.orchestratorMeta.latencyMs}ms`,
+                      msg.orchestratorMeta.groundedSourcesCount > 0
+                        ? `${msg.orchestratorMeta.groundedSourcesCount} grounded`
+                        : null
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                ) : (
+                  matchedModelLabel && <span>{matchedModelLabel}</span>
+                )}
+              </div>
+            )}
           </header>
+
+          {msg.role === 'assistant' &&
+            (resolvedActivitySteps.length > 0 || Boolean(resolvedThinkingSummary)) && (
+              <AgentActivityTimeline
+                mode="completed"
+                steps={resolvedActivitySteps}
+                thinkingSummary={resolvedThinkingSummary}
+                totalDurationMs={
+                  msg.orchestratorMeta?.latencyMs ??
+                  (linkedActivityRun
+                    ? Math.max(0, linkedActivityRun.updatedAtMs - linkedActivityRun.startedAtMs)
+                    : undefined)
+                }
+                modelLabel={matchedModelLabel}
+              />
+            )}
 
           {showToolTraces && messageToolItems.length > 0 && (
             <section
-              aria-label="Agent Tool Execution Status"
-              className="mt-3 rounded-xl border theme-border theme-canvas px-3.5 py-2.5 text-xs font-mono theme-text-secondary space-y-2 tabular-nums"
+              aria-label="Tool execution trace"
+              className="mt-3 rounded-lg border theme-border theme-canvas overflow-hidden text-xs font-mono theme-text-secondary tabular-nums"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div
-                  className="flex items-center gap-1.5 text-[11px] font-medium"
-                  style={{ color: 'var(--accent-primary)' }}
-                >
-                  <Wrench className="h-3 w-3 shrink-0" />
-                  <span>Agent Tool Execution Trace</span>
+              <div className="flex items-center justify-between gap-2 px-3 py-2 border-b theme-border theme-subtle">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium theme-text-secondary">
+                  <Wrench className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span>Tool execution</span>
                 </div>
-                <span className="text-[10px] theme-text-muted">
+                <span className="text-[11px] theme-text-muted">
                   {messageToolItems.length}{' '}
                   {messageToolItems.length === 1 ? 'tool' : 'tools'}
                 </span>
               </div>
 
-              <ul className="space-y-1.5">
+              <ul className="divide-y theme-border">
                 {messageToolItems.map((item, idx) => (
                   <li
                     key={`${item.toolName}-${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border theme-border theme-surface px-2.5 py-1.5"
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
                   >
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="text-[10px] theme-text-muted">
+                      <span className="text-[11px] theme-text-muted">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
-                      <span className="font-semibold theme-text-primary truncate">
+                      <span className="font-medium theme-text-primary truncate">
                         {item.toolName}
                       </span>
                       <span
-                        className="text-[10px]"
-                        style={{
-                          color:
-                            item.risk === 'destructive'
-                              ? 'var(--status-destructive)'
-                              : item.risk === 'write'
-                                ? 'var(--status-write)'
-                                : 'var(--status-read)'
-                        }}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          item.risk === 'destructive'
+                            ? 'status-pill-failed'
+                            : item.risk === 'write'
+                              ? 'status-pill-waiting'
+                              : 'status-pill-neutral'
+                        }`}
                       >
-                        {item.risk} risk
+                        {item.risk}
                       </span>
                       {typeof item.durationMs === 'number' && (
-                        <span className="text-[10px] theme-text-muted">
+                        <span className="text-[11px] theme-text-muted">
                           {item.durationMs}ms
                         </span>
                       )}
@@ -1511,6 +1636,7 @@ function VirtualizedChatMessageRow({
           {renderStructuredMessageContent({
             messageId: msg.messageId,
             segments: parsedSegments,
+            fullMessageText: cleanedMessageContent,
             toolStatusLookup,
             onRetryByToolName,
             copiedKey,
@@ -1593,12 +1719,12 @@ function VirtualizedChatMessageRow({
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    if (typeof window === 'undefined') return 'cream';
+    if (typeof window === 'undefined') return 'dark';
     try {
       const saved = localStorage.getItem('vektor_workspace_theme');
-      return saved === 'dark' ? 'dark' : 'cream';
+      return saved === 'cream' ? 'cream' : 'dark';
     } catch {
-      return 'cream';
+      return 'dark';
     }
   });
   const [user, setUser] = useState<WorkspaceUser | null>(null);
@@ -1683,6 +1809,9 @@ export default function App() {
   const [isDictating, setIsDictating] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
   const [isRunningAgent, setIsRunningAgent] = useState(false);
+  const [liveActivityRun, setLiveActivityRun] = useState<AgentActivityRunDoc | null>(null);
+  const [liveActivityCloudSynced, setLiveActivityCloudSynced] = useState(false);
+  const [chatActivityRuns, setChatActivityRuns] = useState<AgentActivityRunDoc[]>([]);
   const [chatBannerError, setChatBannerError] = useState<ChatErrorState | null>(null);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -1726,6 +1855,8 @@ export default function App() {
   const promptInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const liveActivityRunRef = useRef<AgentActivityRunDoc | null>(null);
+  const lastActivitySyncMsRef = useRef<number>(0);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const dictationBasePromptRef = useRef<string>('');
   const userScrolledUpRef = useRef(false);
@@ -1738,6 +1869,19 @@ export default function App() {
     defaultRowHeight: 220,
     key: activeChatId ?? 'workspace'
   });
+
+  const activityRunsByMessageId = useMemo<Record<string, AgentActivityRunDoc>>(() => {
+    const map: Record<string, AgentActivityRunDoc> = {};
+    for (const run of chatActivityRuns) {
+      if (run.messageId) {
+        map[run.messageId] = run;
+      }
+      if (run.runId) {
+        map[run.runId] = run;
+      }
+    }
+    return map;
+  }, [chatActivityRuns]);
 
   useEffect(() => {
     if (!sharedViewId) {
@@ -1915,6 +2059,10 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.classList.toggle('dark', theme === 'dark');
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', theme === 'dark' ? '#0F0F10' : '#F4F4F5');
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -2288,15 +2436,47 @@ export default function App() {
     const unsubMessages = onSnapshot(
       msgQuery,
       (snap) => {
-        const list = snap.docs.map((d) => d.data() as ChatMessageDoc);
+        const localData = loadLocalVault(user);
+        const localByMsgId = new Map<string, ChatMessageDoc>(
+          (localData.messagesByChat[activeChatId] || []).map((m) => [m.messageId, m])
+        );
+        const list = snap.docs.map((d) => {
+          const raw = d.data() as ChatMessageDoc & { activitySummary?: string };
+          const localMatch = localByMsgId.get(raw.messageId);
+          const embedded = extractActivityFromToolTraceSummary(raw.toolTraceSummary);
+          const parsedSteps =
+            Array.isArray(raw.activitySteps) && raw.activitySteps.length > 0
+              ? raw.activitySteps
+              : embedded.steps.length > 0
+                ? embedded.steps
+                : raw.activitySummary
+                  ? parseActivityStepsCompact(raw.activitySummary)
+                  : localMatch?.activitySteps;
+          const resolvedThinking =
+            raw.thinkingSummary || embedded.thinkingSummary || localMatch?.thinkingSummary;
+          return {
+            ...raw,
+            ...(embedded.cleanToolTraceSummary
+              ? { toolTraceSummary: embedded.cleanToolTraceSummary }
+              : raw.toolTraceSummary?.includes(ACTIVITY_TRACE_LINE_PREFIX)
+                ? { toolTraceSummary: undefined }
+                : {}),
+            ...(parsedSteps && parsedSteps.length > 0 ? { activitySteps: parsedSteps } : {}),
+            ...(resolvedThinking ? { thinkingSummary: resolvedThinking } : {}),
+            ...(raw.activityRunId || localMatch?.activityRunId
+              ? { activityRunId: raw.activityRunId || localMatch?.activityRunId }
+              : {}),
+            ...(raw.orchestratorMeta || localMatch?.orchestratorMeta
+              ? { orchestratorMeta: raw.orchestratorMeta || localMatch?.orchestratorMeta }
+              : {})
+          } as ChatMessageDoc;
+        });
         list.sort((a, b) => (a.messageId > b.messageId ? 1 : -1));
         if (list.length > 0) {
           setMessages(list);
-          const localData = loadLocalVault(user);
           localData.messagesByChat[activeChatId] = list;
           saveLocalVault(uid, localData);
         } else {
-          const localData = loadLocalVault(user);
           const cachedMsgs = localData.messagesByChat[activeChatId];
           setMessages(cachedMsgs && cachedMsgs.length > 0 ? cachedMsgs : []);
         }
@@ -2310,6 +2490,22 @@ export default function App() {
     );
 
     return () => unsubMessages();
+  }, [user, profileReady, activeChatId]);
+
+  useEffect(() => {
+    if (!user || !profileReady || !activeChatId) {
+      setChatActivityRuns([]);
+      return;
+    }
+
+    return subscribeChatTemporaryActivityRuns({
+      uid: user.uid,
+      chatId: activeChatId,
+      isLocalOnlySession: Boolean(user.isServerSession),
+      onRunsUpdated: (runs) => {
+        setChatActivityRuns(runs);
+      }
+    });
   }, [user, profileReady, activeChatId]);
 
   const markProgrammaticScroll = useCallback(() => {
@@ -2855,6 +3051,22 @@ export default function App() {
   };
 
   const handleStopStream = () => {
+    if (liveActivityRunRef.current && user) {
+      const stoppedRun: AgentActivityRunDoc = {
+        ...liveActivityRunRef.current,
+        status: 'stopped',
+        updatedAtMs: Date.now()
+      };
+      void syncTemporaryActivityRunToFirebase({
+        uid: user.uid,
+        chatId: stoppedRun.chatId,
+        run: stoppedRun,
+        isLocalOnlySession: Boolean(user.isServerSession)
+      });
+      liveActivityRunRef.current = null;
+      setLiveActivityRun(null);
+      setLiveActivityCloudSynced(false);
+    }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -2888,13 +3100,19 @@ export default function App() {
       setSelectedModelId(effectiveModelId);
     }
 
+    const targetChatId = activeChatId || makeSafeId('chat');
+    const isCreatingNewChat = !activeChatId;
+    const clientRunId = makeSafeId('run');
+
     const candidatePayload = {
       uid,
       modelId: effectiveModelId,
       message: rawPrompt,
       history: priorHistory,
       connectedProviders:
-        connectedProviders.length > 0 ? connectedProviders : DEFAULT_LOCAL_CONNECTORS
+        connectedProviders.length > 0 ? connectedProviders : DEFAULT_LOCAL_CONNECTORS,
+      chatId: targetChatId,
+      runId: clientRunId
     };
 
     const validationResult = ChatRequestPayloadSchema.safeParse(candidatePayload);
@@ -2913,8 +3131,30 @@ export default function App() {
     }
     setIsRunningAgent(true);
 
-    const targetChatId = activeChatId || makeSafeId('chat');
-    const isCreatingNewChat = !activeChatId;
+    const runStartedAt = Date.now();
+    const initialRunDoc: AgentActivityRunDoc = {
+      runId: clientRunId,
+      uid,
+      chatId: targetChatId,
+      status: 'running',
+      requestedModelId: requestPayload.modelId,
+      steps: [
+        {
+          id: 'init_connect',
+          phase: 'routing',
+          status: 'running',
+          title: 'Preparing your request…',
+          timestampMs: runStartedAt
+        }
+      ],
+      startedAtMs: runStartedAt,
+      updatedAtMs: runStartedAt,
+      expiresAtMs: runStartedAt + 30 * 60 * 1000
+    };
+    liveActivityRunRef.current = initialRunDoc;
+    lastActivitySyncMsRef.current = 0;
+    setLiveActivityRun(initialRunDoc);
+    setLiveActivityCloudSynced(false);
 
     const userMsgId = makeSafeId('msg');
     const optimisticUserMsg: ChatMessageDoc = {
@@ -3019,23 +3259,100 @@ export default function App() {
         headers['X-Firebase-Id-Token'] = firebaseIdToken;
       }
 
-      const {
-        response: res,
-        rawBody: rawResponseBody
-      } = await fetchChatWithTimeout({
-        endpoint: '/api/chat',
+      const handleLiveRunStarted = (meta: {
+        runId: string;
+        startedAtMs: number;
+        requestedModelId: string;
+      }) => {
+        const current = liveActivityRunRef.current;
+        const nextRun: AgentActivityRunDoc = {
+          ...(current || initialRunDoc),
+          runId: meta.runId || clientRunId,
+          startedAtMs: meta.startedAtMs || runStartedAt,
+          requestedModelId: meta.requestedModelId || requestPayload.modelId,
+          updatedAtMs: Date.now()
+        };
+        liveActivityRunRef.current = nextRun;
+        setLiveActivityRun(nextRun);
+        void syncTemporaryActivityRunToFirebase({
+          uid,
+          chatId: targetChatId,
+          run: nextRun,
+          isLocalOnlySession: useLocalPersistence
+        }).then((synced) => {
+          if (synced) setLiveActivityCloudSynced(true);
+        });
+      };
+
+      const handleLiveActivityStep = (step: AgentActivityStep, serverRunId: string) => {
+        const current = liveActivityRunRef.current || initialRunDoc;
+        const withoutInit = current.steps.filter((s) => s.id !== 'init_connect');
+        const existingIdx = withoutInit.findIndex((s) => s.id === step.id);
+        const nextSteps = [...withoutInit];
+        if (existingIdx >= 0) {
+          nextSteps[existingIdx] = step;
+        } else {
+          nextSteps.push(step);
+        }
+
+        const nextThinking = step.thinkingExcerpt
+          ? [current.thinkingSummary, step.thinkingExcerpt].filter(Boolean).join('\n\n').slice(0, 3800)
+          : current.thinkingSummary;
+
+        const nextRun: AgentActivityRunDoc = {
+          ...current,
+          runId: serverRunId || current.runId,
+          steps: nextSteps,
+          ...(nextThinking ? { thinkingSummary: nextThinking } : {}),
+          updatedAtMs: Date.now()
+        };
+        liveActivityRunRef.current = nextRun;
+        setLiveActivityRun(nextRun);
+
+        const now = Date.now();
+        if (now - lastActivitySyncMsRef.current >= 450 || step.status !== 'running') {
+          lastActivitySyncMsRef.current = now;
+          void syncTemporaryActivityRunToFirebase({
+            uid,
+            chatId: targetChatId,
+            run: nextRun,
+            isLocalOnlySession: useLocalPersistence
+          }).then((synced) => {
+            if (synced) setLiveActivityCloudSynced(true);
+          });
+        }
+      };
+
+      let streamResult = await streamChatWithActivity({
+        endpoint: '/api/chat/stream',
         headers,
         payload: requestPayload,
         userSignal: controller.signal,
-        timeoutMs: CHAT_REQUEST_TIMEOUT_MS
+        timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+        onRunStarted: handleLiveRunStarted,
+        onActivityStep: handleLiveActivityStep
       });
 
-      let data: Record<string, any> = {};
-      try {
-        data = rawResponseBody ? JSON.parse(rawResponseBody) : {};
-      } catch {
-        data = {};
+      if (streamResult.status === 401 && !user.isServerSession && !controller.signal.aborted) {
+        const refreshedIdToken = await getFirebaseIdToken(true);
+        if (refreshedIdToken && refreshedIdToken !== firebaseIdToken) {
+          const retryHeaders: Record<string, string> = {
+            ...headers,
+            'X-Firebase-Id-Token': refreshedIdToken
+          };
+          streamResult = await streamChatWithActivity({
+            endpoint: '/api/chat/stream',
+            headers: retryHeaders,
+            payload: requestPayload,
+            userSignal: controller.signal,
+            timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+            onRunStarted: handleLiveRunStarted,
+            onActivityStep: handleLiveActivityStep
+          });
+        }
       }
+
+      const data: Record<string, any> = streamResult.data || {};
 
       if (Array.isArray(data.models)) {
         setModels(data.models);
@@ -3058,29 +3375,41 @@ export default function App() {
         );
       }
 
-      if (!res.ok) {
-        const is5xx = res.status >= 500;
+      if (!streamResult.ok) {
+        if (liveActivityRunRef.current) {
+          const erroredRun: AgentActivityRunDoc = {
+            ...liveActivityRunRef.current,
+            status: 'error',
+            updatedAtMs: Date.now()
+          };
+          void syncTemporaryActivityRunToFirebase({
+            uid,
+            chatId: targetChatId,
+            run: erroredRun,
+            isLocalOnlySession: useLocalPersistence
+          });
+        }
+        const is5xx = streamResult.status >= 500;
         setLastFailedPrompt(rawPrompt);
         setChatBannerError({
-          statusCode: res.status,
+          statusCode: streamResult.status,
           category: is5xx ? '5xx' : '4xx',
           failureKind: 'http',
           title:
             typeof data.title === 'string'
               ? data.title
               : is5xx
-                ? `Workspace Server Error (${res.status})`
-                : `Request Error (${res.status})`,
+                ? `Workspace Server Error (${streamResult.status})`
+                : `Request Error (${streamResult.status})`,
           message:
             typeof data.error === 'string'
               ? data.error
-              : `The request returned status ${res.status}.`,
+              : `The request returned status ${streamResult.status}.`,
           hint: typeof data.hint === 'string' ? data.hint : undefined,
           modelId: requestPayload.modelId,
-          endpoint: '/api/chat',
+          endpoint: '/api/chat/stream',
           timestamp: new Date().toISOString()
         });
-        setIsRunningAgent(false);
         return;
       }
 
@@ -3119,6 +3448,33 @@ export default function App() {
         }));
       }
 
+      let parsedOrchestratorMeta: OrchestratorMeta | undefined;
+      if (data.orchestrator && typeof data.orchestrator === 'object') {
+        parsedOrchestratorMeta = data.orchestrator as OrchestratorMeta;
+      } else {
+        const rawHeader = streamResult.headers.get('x-pryzmium-orchestrator');
+        if (rawHeader) {
+          try {
+            parsedOrchestratorMeta = JSON.parse(rawHeader) as OrchestratorMeta;
+          } catch {
+            parsedOrchestratorMeta = undefined;
+          }
+        }
+      }
+
+      const finalRunId =
+        typeof data.runId === 'string' && data.runId
+          ? data.runId
+          : liveActivityRunRef.current?.runId || clientRunId;
+      const finalActivitySteps: AgentActivityStep[] =
+        Array.isArray(data.activitySteps) && data.activitySteps.length > 0
+          ? (data.activitySteps as AgentActivityStep[])
+          : (liveActivityRunRef.current?.steps || []).filter((s) => s.id !== 'init_connect');
+      const finalThinkingSummary =
+        typeof data.thinkingSummary === 'string' && data.thinkingSummary.trim()
+          ? data.thinkingSummary.trim()
+          : liveActivityRunRef.current?.thinkingSummary;
+
       const cleanReply = sanitizeAssistantOutput(String(data.reply || 'Done.')).slice(0, 15000);
 
       const assistantMsgObj: ChatMessageDoc = {
@@ -3129,8 +3485,37 @@ export default function App() {
         content: cleanReply || 'Done.',
         modelId: String(data.usedModelId || requestPayload.modelId).slice(0, 120),
         ...(traceSummary ? { toolTraceSummary: traceSummary.slice(0, 4000) } : {}),
-        ...(savedPendingActionId ? { pendingActionId: savedPendingActionId } : {})
+        ...(savedPendingActionId ? { pendingActionId: savedPendingActionId } : {}),
+        ...(parsedOrchestratorMeta ? { orchestratorMeta: parsedOrchestratorMeta } : {}),
+        ...(finalActivitySteps.length > 0 ? { activitySteps: finalActivitySteps } : {}),
+        ...(finalThinkingSummary ? { thinkingSummary: finalThinkingSummary } : {}),
+        activityRunId: finalRunId
       };
+
+      const completedRunDoc: AgentActivityRunDoc = {
+        runId: finalRunId,
+        uid,
+        chatId: targetChatId,
+        messageId: assistantMsgId,
+        status: 'completed',
+        requestedModelId: requestPayload.modelId,
+        steps: finalActivitySteps,
+        ...(finalThinkingSummary ? { thinkingSummary: finalThinkingSummary } : {}),
+        startedAtMs: liveActivityRunRef.current?.startedAtMs || runStartedAt,
+        updatedAtMs: Date.now(),
+        expiresAtMs: Date.now() + 30 * 60 * 1000
+      };
+
+      setChatActivityRuns((prev) => {
+        const filtered = prev.filter((item) => item.runId !== completedRunDoc.runId);
+        return [...filtered, completedRunDoc];
+      });
+      void syncTemporaryActivityRunToFirebase({
+        uid,
+        chatId: targetChatId,
+        run: completedRunDoc,
+        isLocalOnlySession: useLocalPersistence
+      });
 
       setMessages((prev) => {
         if (prev.some((m) => m.messageId === assistantMsgId)) return prev;
@@ -3175,7 +3560,13 @@ export default function App() {
             });
           }
 
-          const assistantPayload: Record<string, unknown> = {
+          const combinedTraceSummary = encodeActivityIntoToolTraceSummary(
+            assistantMsgObj.toolTraceSummary,
+            finalActivitySteps,
+            finalThinkingSummary
+          );
+
+          const baseAssistantPayload: Record<string, unknown> = {
             messageId: assistantMsgId,
             chatId: targetChatId,
             uid,
@@ -3184,16 +3575,16 @@ export default function App() {
             modelId: assistantMsgObj.modelId,
             createdAt: serverTimestamp()
           };
-          if (assistantMsgObj.toolTraceSummary) {
-            assistantPayload.toolTraceSummary = assistantMsgObj.toolTraceSummary;
+          if (combinedTraceSummary) {
+            baseAssistantPayload.toolTraceSummary = combinedTraceSummary;
           }
           if (assistantMsgObj.pendingActionId) {
-            assistantPayload.pendingActionId = assistantMsgObj.pendingActionId;
+            baseAssistantPayload.pendingActionId = assistantMsgObj.pendingActionId;
           }
 
           await setDoc(
             doc(db, 'users', uid, 'chats', targetChatId, 'messages', assistantMsgId),
-            assistantPayload
+            baseAssistantPayload
           );
 
           if (profile) {
@@ -3289,6 +3680,20 @@ export default function App() {
         }
       }
     } catch (err) {
+      if (liveActivityRunRef.current) {
+        const failedStatus =
+          err instanceof ChatNetworkError && err.failureKind === 'aborted' ? 'stopped' : 'error';
+        void syncTemporaryActivityRunToFirebase({
+          uid,
+          chatId: targetChatId,
+          run: {
+            ...liveActivityRunRef.current,
+            status: failedStatus,
+            updatedAtMs: Date.now()
+          },
+          isLocalOnlySession: useLocalPersistence
+        });
+      }
       if (err instanceof ChatNetworkError) {
         if (err.failureKind === 'aborted') {
           setChatBannerError({
@@ -3299,7 +3704,7 @@ export default function App() {
             message: err.message,
             hint: err.hint,
             modelId: requestPayload.modelId,
-            endpoint: '/api/chat',
+            endpoint: '/api/chat/stream',
             timestamp: new Date().toISOString()
           });
         } else {
@@ -3312,7 +3717,7 @@ export default function App() {
             message: err.message,
             hint: err.hint,
             modelId: requestPayload.modelId,
-            endpoint: '/api/chat',
+            endpoint: '/api/chat/stream',
             timestamp: new Date().toISOString()
           });
         }
@@ -3326,12 +3731,15 @@ export default function App() {
           message: err instanceof Error ? err.message : 'Could not complete the request.',
           hint: 'Verify your network connection and try again.',
           modelId: requestPayload.modelId,
-          endpoint: '/api/chat',
+          endpoint: '/api/chat/stream',
           timestamp: new Date().toISOString()
         });
       }
     } finally {
       abortControllerRef.current = null;
+      liveActivityRunRef.current = null;
+      setLiveActivityRun(null);
+      setLiveActivityCloudSynced(false);
       setIsRunningAgent(false);
     }
   };
@@ -3970,9 +4378,9 @@ export default function App() {
       activeChatObj?.title ||
       (messages[0]?.content ? messages[0].content.slice(0, 64) : 'Shared Pryzmium Session');
     const modelLabel =
-      models.find((m) => m.id === selectedModelId)?.label ||
-      activeModelObj?.label ||
-      'Pryzmium';
+      formatModelDisplayLabel(
+        models.find((m) => m.id === selectedModelId)?.label || activeModelObj?.label
+      ) || 'Pryzmium';
     const authorName =
       (profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Workspace Operator')
         .trim()
@@ -4150,18 +4558,15 @@ export default function App() {
   if (sharedViewId) {
     return (
       <div className="min-h-[100dvh] theme-canvas flex flex-col overflow-x-hidden">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b theme-border theme-surface px-4 sm:px-6 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b theme-border theme-surface px-4 sm:px-6 h-14">
           <div className="flex items-center gap-3 min-w-0">
             <PryzmiumLogo />
-            <span
-              className="rounded-md border theme-border theme-elevated px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap shrink-0"
-              style={{ color: 'var(--accent-primary)' }}
-            >
-              Read-Only Shared Session
+            <span className="text-xs font-mono theme-text-muted whitespace-nowrap shrink-0">
+              · Read-only snapshot
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() =>
@@ -4172,17 +4577,17 @@ export default function App() {
                   )}`
                 )
               }
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border theme-border theme-elevated px-3.5 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
             >
               {copiedKey === 'shared-header-link' ? (
                 <>
                   <Check className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--status-read)' }} />
-                  <span>Link Copied</span>
+                  <span>Copied</span>
                 </>
               ) : (
                 <>
-                  <Link2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                  <span>Copy Public URL</span>
+                  <Link2 className="h-3.5 w-3.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                  <span>Copy link</span>
                 </>
               )}
             </button>
@@ -4190,10 +4595,10 @@ export default function App() {
             <button
               type="button"
               onClick={handleExitSharedView}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3.5 text-xs font-medium whitespace-nowrap shrink-0"
             >
-              <span>{user ? 'Return to Workspace' : 'Open Pryzmium Workspace'}</span>
-              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+              <span>{user ? 'Return to workspace' : 'Open Pryzmium'}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
             </button>
           </div>
         </header>
@@ -4201,17 +4606,17 @@ export default function App() {
         <main className="flex-1 overflow-y-auto px-6 py-8">
           <div className="mx-auto max-w-3xl space-y-6">
             {sharedLoading ? (
-              <section className="rounded-2xl border theme-border theme-elevated p-8 text-center space-y-3">
+              <section className="rounded-xl border theme-border theme-elevated p-8 text-center space-y-3">
                 <Loader2
                   className="h-5 w-5 animate-spin mx-auto"
                   style={{ color: 'var(--accent-primary)' }}
                 />
                 <p className="font-mono text-xs theme-text-secondary">
-                  Loading shared conversation snapshot…
+                  Loading shared conversation…
                 </p>
               </section>
             ) : sharedError || !sharedSnapshot ? (
-              <section className="rounded-2xl border theme-border theme-elevated p-8 space-y-4">
+              <section className="rounded-xl border theme-border theme-elevated p-8 space-y-4">
                 <div className="flex items-start gap-3">
                   <AlertCircle
                     className="h-5 w-5 shrink-0 mt-0.5"
@@ -4219,7 +4624,7 @@ export default function App() {
                   />
                   <div className="space-y-1">
                     <h1 className="font-display text-lg font-semibold theme-text-primary">
-                      Shared Conversation Unavailable
+                      Shared conversation unavailable
                     </h1>
                     <p className="text-xs theme-text-secondary leading-relaxed">
                       {sharedError || 'This shared session link could not be found.'}
@@ -4229,32 +4634,37 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleExitSharedView}
-                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-semibold"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-4 text-xs font-medium"
                 >
-                  <span>Go to Pryzmium Workspace</span>
+                  <span>Go to workspace</span>
                 </button>
               </section>
             ) : (
               <>
-                <section className="rounded-2xl border theme-border theme-elevated p-6 space-y-3">
+                <section className="border-b theme-border pb-5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono theme-text-muted tabular-nums">
                     <span>Shared by {sharedSnapshot.authorName}</span>
                     <span>
-                      {sharedSnapshot.modelLabel} · {sharedSnapshot.messages.length}{' '}
-                      {sharedSnapshot.messages.length === 1 ? 'message' : 'messages'}
+                      {[
+                        formatModelDisplayLabel(sharedSnapshot.modelLabel),
+                        `${sharedSnapshot.messages.length} ${
+                          sharedSnapshot.messages.length === 1 ? 'message' : 'messages'
+                        }`
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </span>
                   </div>
-                  <h1 className="font-display text-xl sm:text-2xl font-semibold theme-text-primary">
+                  <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em] theme-text-primary">
                     {sharedSnapshot.title}
                   </h1>
                   <p className="text-xs theme-text-secondary">
-                    Public read-only snapshot · Updated{' '}
-                    {new Date(sharedSnapshot.updatedAt).toLocaleString()}
+                    Updated {new Date(sharedSnapshot.updatedAt).toLocaleString()}
                   </p>
                 </section>
 
                 {sharedSnapshot.messages.length === 0 ? (
-                  <section className="rounded-2xl border theme-border theme-surface p-6 text-xs theme-text-secondary">
+                  <section className="rounded-xl border theme-border theme-surface p-6 text-xs theme-text-secondary">
                     This shared session does not contain any messages yet.
                   </section>
                 ) : (
@@ -4272,28 +4682,33 @@ export default function App() {
                       const msgCopyKey = `shared-msg-${msg.messageId}`;
                       const codeCopyKey = `shared-code-${msg.messageId}`;
                       const msgModelLabel =
-                        models.find((m) => m.id === msg.modelId)?.label ||
-                        sharedSnapshot.modelLabel ||
-                        'Pryzmium';
+                        msg.role === 'assistant' && msg.modelId && msg.modelId !== HIDDEN_MODEL_ID
+                          ? formatModelDisplayLabel(
+                              models.find((m) => m.id === msg.modelId)?.label
+                            )
+                          : undefined;
 
                       return (
                         <article
                           key={msg.messageId}
-                          className={`rounded-2xl border theme-border p-5 space-y-3 ${
-                            msg.role === 'user' ? 'theme-elevated' : 'theme-surface'
+                          className={`rounded-xl border theme-border p-5 space-y-3 ${
+                            msg.role === 'user' ? 'theme-msg-user' : 'theme-surface'
                           }`}
                         >
-                          <header className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono theme-text-muted">
-                            <span className="uppercase tracking-wider font-semibold theme-text-primary">
+                          <header className="flex flex-wrap items-center justify-between gap-2 text-xs theme-text-muted pb-2 border-b theme-border">
+                            <span className="font-medium theme-text-primary">
                               {msg.role === 'user' ? sharedSnapshot.authorName : 'Pryzmium'}
                             </span>
-                            <span>{msgModelLabel}</span>
+                            {msgModelLabel && (
+                              <span className="font-mono text-[11px]">{msgModelLabel}</span>
+                            )}
                           </header>
 
-                          <div className="text-sm leading-relaxed">
+                          <div className="text-[15px] leading-relaxed">
                             {renderStructuredMessageContent({
                               messageId: msg.messageId,
                               segments: parsedSegments,
+                              fullMessageText: cleaned,
                               copiedKey,
                               onCopy: handleCopyText
                             })}
@@ -4399,19 +4814,16 @@ export default function App() {
           }}
         />
 
-        <header className="relative z-10 w-full border-b theme-border theme-surface px-4 sm:px-8 py-3.5">
-          <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+        <header className="relative z-10 w-full border-b theme-border theme-surface px-4 sm:px-8 h-14 flex items-center">
+          <div className="w-full max-w-5xl mx-auto flex items-center justify-between gap-3">
             <PryzmiumLogo />
             <button
               type="button"
               onClick={() => openLegalHub('privacy')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border theme-border theme-elevated px-3 font-mono text-[11px] font-medium theme-text-primary hover:opacity-85 transition-opacity"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-secondary"
             >
-              <ShieldCheck
-                className="h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--accent-primary)' }}
-              />
-              <span>Legal Center</span>
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Legal</span>
             </button>
           </div>
         </header>
@@ -4419,30 +4831,27 @@ export default function App() {
         <main className="relative z-10 w-full flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
           <section
             aria-labelledby="auth-heading"
-            className="w-full max-w-[440px] mx-auto my-auto theme-elevated border theme-border rounded-xl overflow-hidden shadow-xs animate-view-enter"
+            className="w-full max-w-[420px] mx-auto my-auto theme-surface border theme-border rounded-xl overflow-hidden animate-view-enter"
           >
-            <header className="border-b theme-border theme-surface px-5 sm:px-7 py-5 space-y-1.5">
-              <p className="font-mono text-[10px] uppercase tracking-widest theme-text-muted">
-                Workspace Access
-              </p>
+            <header className="border-b theme-border px-6 py-5 space-y-1">
               <h1
                 id="auth-heading"
-                className="font-display text-xl sm:text-2xl font-bold tracking-tight theme-text-primary"
+                className="font-display text-xl font-semibold tracking-[-0.02em] theme-text-primary"
               >
                 {authMode === 'signin' ? 'Sign in to Pryzmium' : 'Create your account'}
               </h1>
               <p className="text-xs theme-text-secondary">
                 {authMode === 'signin'
-                  ? 'Continue with Google or enter your account credentials.'
+                  ? 'Continue with Google or enter your email credentials.'
                   : 'Register a workspace account with email and password.'}
               </p>
             </header>
 
-            <div className="p-5 sm:p-7 flex flex-col gap-4">
+            <div className="p-6 flex flex-col gap-4">
               <div
                 role="tablist"
                 aria-label="Authentication mode"
-                className="grid grid-cols-2 gap-1 rounded-lg border theme-border theme-surface p-1"
+                className="grid grid-cols-2 gap-1 rounded-lg border theme-border theme-subtle p-1"
               >
                 <button
                   type="button"
@@ -4452,13 +4861,13 @@ export default function App() {
                     setAuthMode('signin');
                     setAuthError(null);
                   }}
-                  className={`h-9 rounded-md font-mono text-xs font-medium transition-colors ${
+                  className={`h-8 rounded-md text-xs font-medium transition-colors ${
                     authMode === 'signin'
-                      ? 'theme-btn-primary font-semibold'
-                      : 'theme-text-secondary hover:opacity-85'
+                      ? 'theme-btn-primary'
+                      : 'theme-text-muted theme-hover'
                   }`}
                 >
-                  Sign In
+                  Sign in
                 </button>
                 <button
                   type="button"
@@ -4468,20 +4877,20 @@ export default function App() {
                     setAuthMode('signup');
                     setAuthError(null);
                   }}
-                  className={`h-9 rounded-md font-mono text-xs font-medium transition-colors ${
+                  className={`h-8 rounded-md text-xs font-medium transition-colors ${
                     authMode === 'signup'
-                      ? 'theme-btn-primary font-semibold'
-                      : 'theme-text-secondary hover:opacity-85'
+                      ? 'theme-btn-primary'
+                      : 'theme-text-muted theme-hover'
                   }`}
                 >
-                  Create Account
+                  Create account
                 </button>
               </div>
 
               {authError && (
                 <div
                   role="alert"
-                  className="rounded-lg border theme-border theme-surface px-3.5 py-2.5 text-xs theme-text-primary flex items-start gap-2"
+                  className="rounded-lg border theme-border theme-elevated px-3.5 py-2.5 text-xs theme-text-primary flex items-start gap-2"
                 >
                   <AlertCircle
                     className="h-4 w-4 shrink-0 mt-0.5"
@@ -4496,7 +4905,7 @@ export default function App() {
                   type="button"
                   disabled={isSigningIn || !signInLimitStatus.allowed}
                   onClick={handleGoogleBasicLogin}
-                  className="w-full h-11 inline-flex items-center justify-center gap-2.5 rounded-lg border theme-border theme-surface px-4 text-xs font-semibold theme-text-primary hover:opacity-90 transition-opacity disabled:opacity-50"
+                  className="w-full h-10 inline-flex items-center justify-center gap-2.5 rounded-lg border theme-border theme-elevated theme-hover px-4 text-xs font-medium theme-text-primary disabled:opacity-50"
                 >
                   <svg
                     version="1.1"
@@ -4526,20 +4935,20 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex items-center gap-3 text-[10px] font-mono uppercase tracking-widest theme-text-muted">
+              <div className="flex items-center gap-3 text-xs theme-text-muted">
                 <div className="flex-1 border-t theme-border" />
-                <span>Or Email</span>
+                <span>or</span>
                 <div className="flex-1 border-t theme-border" />
               </div>
 
               <form onSubmit={handleEmailAuthSubmit} className="flex flex-col gap-3.5">
                 {authMode === 'signup' && (
-                  <div>
+                  <div className="space-y-1.5">
                     <label
                       htmlFor="auth-display-name"
-                      className="block font-mono text-[11px] uppercase tracking-wider theme-text-secondary mb-1.5"
+                      className="block text-xs font-medium theme-text-secondary"
                     >
-                      Display Name
+                      Display name
                     </label>
                     <input
                       id="auth-display-name"
@@ -4551,17 +4960,17 @@ export default function App() {
                       onChange={(e) => setDisplayNameInput(e.target.value)}
                       placeholder="Your name"
                       maxLength={80}
-                      className="h-11 w-full rounded-lg border theme-border theme-canvas px-3.5 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
+                      className="h-10 w-full rounded-lg border theme-border theme-canvas px-3 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
                     />
                   </div>
                 )}
 
-                <div>
+                <div className="space-y-1.5">
                   <label
                     htmlFor="auth-email"
-                    className="block font-mono text-[11px] uppercase tracking-wider theme-text-secondary mb-1.5"
+                    className="block text-xs font-medium theme-text-secondary"
                   >
-                    Email Address
+                    Email address
                   </label>
                   <input
                     id="auth-email"
@@ -4573,25 +4982,25 @@ export default function App() {
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
                     placeholder="you@example.com"
-                    className="h-11 w-full rounded-lg border theme-border theme-canvas px-3.5 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
+                    className="h-10 w-full rounded-lg border theme-border theme-canvas px-3 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
                   />
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
                     <label
                       htmlFor="auth-password"
-                      className="font-mono text-[11px] uppercase tracking-wider theme-text-secondary"
+                      className="text-xs font-medium theme-text-secondary"
                     >
                       Password
                     </label>
                     {authMode === 'signup' && passwordInput && (
-                      <span className="font-mono text-[10px] theme-text-muted">
+                      <span className="font-mono text-[11px] theme-text-muted">
                         {pwStrength.label}
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center h-11 w-full rounded-lg border theme-border theme-canvas overflow-hidden">
+                  <div className="flex items-center h-10 w-full rounded-lg border theme-border theme-canvas overflow-hidden">
                     <input
                       id="auth-password"
                       type={showPassword ? 'text' : 'password'}
@@ -4602,24 +5011,24 @@ export default function App() {
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
                       placeholder="Minimum 6 characters"
-                      className="flex-1 h-full min-w-0 bg-transparent px-3.5 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
+                      className="flex-1 h-full min-w-0 bg-transparent px-3 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      className="inline-flex min-w-[42px] h-full items-center justify-center theme-text-muted hover:opacity-80 shrink-0"
+                      className="inline-flex min-w-[40px] h-full items-center justify-center theme-text-muted hover:theme-text-primary shrink-0"
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
                     >
                       {showPassword ? (
-                        <EyeOff className="h-4 w-4" />
+                        <EyeOff className="h-4 w-4" strokeWidth={1.75} />
                       ) : (
-                        <Eye className="h-4 w-4" />
+                        <Eye className="h-4 w-4" strokeWidth={1.75} />
                       )}
                     </button>
                   </div>
 
                   {authMode === 'signup' && (
-                    <div className="grid grid-cols-4 gap-1.5 mt-1.5">
+                    <div className="grid grid-cols-4 gap-1.5 pt-0.5">
                       {[1, 2, 3, 4].map((bar) => (
                         <div
                           key={bar}
@@ -4639,12 +5048,12 @@ export default function App() {
                 </div>
 
                 {authMode === 'signup' && (
-                  <div>
+                  <div className="space-y-1.5">
                     <label
                       htmlFor="auth-confirm-password"
-                      className="block font-mono text-[11px] uppercase tracking-wider theme-text-secondary mb-1.5"
+                      className="block text-xs font-medium theme-text-secondary"
                     >
-                      Confirm Password
+                      Confirm password
                     </label>
                     <input
                       id="auth-confirm-password"
@@ -4656,7 +5065,7 @@ export default function App() {
                       value={confirmPasswordInput}
                       onChange={(e) => setConfirmPasswordInput(e.target.value)}
                       placeholder="Re-enter password"
-                      className="h-11 w-full rounded-lg border theme-border theme-canvas px-3.5 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
+                      className="h-10 w-full rounded-lg border theme-border theme-canvas px-3 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
                     />
                   </div>
                 )}
@@ -4664,25 +5073,25 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={isSigningIn || !signInLimitStatus.allowed}
-                  className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-lg theme-btn-primary px-4 text-xs font-semibold transition-colors disabled:opacity-50 mt-0.5"
+                  className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg theme-btn-primary px-4 text-xs font-medium disabled:opacity-50 mt-0.5"
                 >
                   {isSigningIn ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : authMode === 'signin' ? (
-                    <Mail className="h-4 w-4" />
+                    <Mail className="h-4 w-4" strokeWidth={1.75} />
                   ) : (
-                    <UserPlus className="h-4 w-4" />
+                    <UserPlus className="h-4 w-4" strokeWidth={1.75} />
                   )}
                   <span>
                     {isSigningIn
                       ? 'Signing in…'
                       : authMode === 'signin'
-                        ? 'Sign In'
-                        : 'Create Account'}
+                        ? 'Sign in'
+                        : 'Create account'}
                   </span>
                 </button>
 
-                <div className="rounded-lg border theme-border theme-surface p-3.5 space-y-2.5 text-xs theme-text-primary mt-1">
+                <div className="border-t theme-border pt-4 space-y-2 text-xs mt-1">
                   <label className="flex items-start gap-2.5 cursor-pointer select-none theme-text-primary">
                     <input
                       type="checkbox"
@@ -4695,11 +5104,11 @@ export default function App() {
                       style={{ accentColor: 'var(--accent-primary)' }}
                     />
                     <span className="leading-relaxed theme-text-secondary">
-                      I confirm I am at least 13 years old (and 18+ or have parent/guardian consent) and accept the mandatory{' '}
+                      I confirm I am at least 13 years old (and 18+ or have parent/guardian consent) and accept the{' '}
                       <button
                         type="button"
                         onClick={() => openLegalHub('privacy')}
-                        className="underline font-semibold theme-text-primary hover:opacity-80"
+                        className="underline font-medium theme-text-primary"
                       >
                         Privacy Policy
                       </button>
@@ -4707,7 +5116,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => openLegalHub('terms')}
-                        className="underline font-semibold theme-text-primary hover:opacity-80"
+                        className="underline font-medium theme-text-primary"
                       >
                         Terms of Service
                       </button>
@@ -4715,7 +5124,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => openLegalHub('safety')}
-                        className="underline font-semibold theme-text-primary hover:opacity-80"
+                        className="underline font-medium theme-text-primary"
                       >
                         Safety Rules
                       </button>
@@ -4723,21 +5132,16 @@ export default function App() {
                     </span>
                   </label>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t theme-border">
-                    <span className="text-[10px] font-mono uppercase tracking-wider theme-text-muted">
-                      Compliance Consent
-                    </span>
+                  <div className="pl-6">
                     <button
                       type="button"
                       onClick={() => {
                         setAuthPolicyInitialTab('privacy');
                         setAuthPolicyModalOpen(true);
                       }}
-                      className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold underline underline-offset-2 hover:opacity-80"
-                      style={{ color: 'var(--accent-primary)' }}
+                      className="text-xs font-medium underline underline-offset-2 theme-text-secondary hover:theme-text-primary"
                     >
-                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                      <span>Read Full Policy &amp; Agreement</span>
+                      Read full policy &amp; agreement
                     </button>
                   </div>
                 </div>
@@ -4771,11 +5175,11 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-[100dvh] theme-canvas flex flex-col overflow-x-hidden">
+    <div className="h-[100dvh] theme-canvas flex flex-col overflow-hidden">
       {shortcutsModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          style={{ backgroundColor: 'rgba(12, 12, 14, 0.72)', backdropFilter: 'blur(6px)' }}
+          style={{ backgroundColor: 'rgba(10, 10, 12, 0.56)', backdropFilter: 'blur(4px)' }}
           role="dialog"
           aria-modal="true"
           aria-labelledby="keyboard-shortcuts-title"
@@ -4783,56 +5187,51 @@ export default function App() {
         >
           <article
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-t-2xl sm:rounded-2xl border theme-border theme-surface shadow-2xl overflow-hidden max-h-[85dvh] overflow-y-auto animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
+            className="w-full max-w-lg rounded-t-xl sm:rounded-xl border theme-border theme-popover overflow-hidden max-h-[85dvh] overflow-y-auto animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
           >
-            <div className="sm:hidden pt-3 pb-1 theme-elevated">
-              <div className="w-10 h-1.5 rounded-full mx-auto" style={{ backgroundColor: 'var(--border-strong)' }} />
+            <div className="sm:hidden pt-3 pb-1 theme-subtle">
+              <div className="w-9 h-1 rounded-full mx-auto" style={{ backgroundColor: 'var(--border-strong)' }} />
             </div>
 
-            <header className="flex items-center justify-between gap-4 border-b theme-border theme-elevated px-4 sm:px-6 py-4">
-              <div className="flex items-center gap-2.5">
-                <Keyboard className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                <div>
-                  <h2
-                    id="keyboard-shortcuts-title"
-                    className="font-display text-base font-semibold theme-text-primary"
-                  >
-                    Workspace Keyboard Shortcuts
-                  </h2>
-                  <p className="text-xs theme-text-secondary">
-                    Navigate and control Pryzmium without leaving the keyboard
-                  </p>
-                </div>
+            <header className="flex items-center justify-between gap-4 border-b theme-border theme-subtle px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Keyboard className="h-4 w-4 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                <h2
+                  id="keyboard-shortcuts-title"
+                  className="font-display text-sm font-semibold theme-text-primary"
+                >
+                  Keyboard shortcuts
+                </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setShortcutsModalOpen(false)}
                 aria-label="Close keyboard shortcuts help"
-                className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 items-center justify-center rounded-lg border theme-border theme-surface p-1.5 theme-text-secondary hover:opacity-80"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
             </header>
 
-            <section className="p-4 sm:p-6 space-y-2.5 text-xs">
+            <section className="divide-y theme-border px-5 text-xs">
               {[
                 { keys: ['Ctrl', 'Enter'], description: 'Send current chat prompt' },
-                { keys: ['Ctrl', 'K'], description: 'Clear chat input and focus prompt box' },
-                { keys: ['Ctrl', '/'], description: 'Open or close Keyboard Shortcuts Help' },
-                { keys: ['Ctrl', 'Shift', 'O'], description: 'Create a new chat session' },
-                { keys: ['Ctrl', 'Shift', 'S'], description: 'Share read-only public session URL' },
-                { keys: ['Esc'], description: 'Close active modal or stop agent loop' }
+                { keys: ['Ctrl', 'K'], description: 'Clear input and focus prompt box' },
+                { keys: ['Ctrl', '/'], description: 'Toggle keyboard shortcuts' },
+                { keys: ['Ctrl', 'Shift', 'O'], description: 'Start a new chat session' },
+                { keys: ['Ctrl', 'Shift', 'S'], description: 'Share read-only session URL' },
+                { keys: ['Esc'], description: 'Close modal or stop active run' }
               ].map((item) => (
                 <div
                   key={item.description}
-                  className="flex items-center justify-between gap-4 rounded-xl border theme-border theme-canvas px-4 py-2.5"
+                  className="flex items-center justify-between gap-4 py-3"
                 >
-                  <span className="theme-text-primary font-medium">{item.description}</span>
+                  <span className="theme-text-primary">{item.description}</span>
                   <div className="flex items-center gap-1 shrink-0">
                     {item.keys.map((k) => (
                       <kbd
                         key={k}
-                        className="rounded-md border theme-border theme-elevated px-2 py-1 font-mono text-[11px] font-semibold theme-text-primary"
+                        className="rounded-md border theme-border theme-surface px-2 py-0.5 font-mono text-[11px] theme-text-primary"
                       >
                         {k}
                       </kbd>
@@ -4842,14 +5241,14 @@ export default function App() {
               ))}
             </section>
 
-            <footer className="flex items-center justify-between border-t theme-border theme-elevated px-4 sm:px-6 py-3.5 text-xs">
+            <footer className="flex items-center justify-between border-t theme-border theme-surface px-5 py-3 text-xs">
               <span className="font-mono text-[11px] theme-text-muted">
-                macOS users can also use Cmd (⌘) in place of Ctrl
+                Use Cmd (⌘) on macOS
               </span>
               <button
                 type="button"
                 onClick={() => setShortcutsModalOpen(false)}
-                className="inline-flex h-11 sm:h-8 items-center justify-center rounded-xl theme-btn-primary px-4 text-xs font-semibold"
+                className="inline-flex h-8 items-center justify-center rounded-lg theme-btn-primary px-3.5 text-xs font-medium"
               >
                 Done
               </button>
@@ -4861,7 +5260,7 @@ export default function App() {
       {shareModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          style={{ backgroundColor: 'rgba(12, 12, 14, 0.72)', backdropFilter: 'blur(6px)' }}
+          style={{ backgroundColor: 'rgba(10, 10, 12, 0.56)', backdropFilter: 'blur(4px)' }}
           role="dialog"
           aria-modal="true"
           aria-labelledby="share-session-title"
@@ -4869,61 +5268,56 @@ export default function App() {
         >
           <article
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-t-2xl sm:rounded-2xl border theme-border theme-surface shadow-2xl overflow-hidden max-h-[85dvh] overflow-y-auto animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
+            className="w-full max-w-lg rounded-t-xl sm:rounded-xl border theme-border theme-popover overflow-hidden max-h-[85dvh] overflow-y-auto animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
           >
-            <div className="sm:hidden pt-3 pb-1 theme-elevated">
-              <div className="w-10 h-1.5 rounded-full mx-auto" style={{ backgroundColor: 'var(--border-strong)' }} />
+            <div className="sm:hidden pt-3 pb-1 theme-subtle">
+              <div className="w-9 h-1 rounded-full mx-auto" style={{ backgroundColor: 'var(--border-strong)' }} />
             </div>
 
-            <header className="flex items-center justify-between gap-4 border-b theme-border theme-elevated px-4 sm:px-6 py-4">
-              <div className="flex items-center gap-2.5">
-                <Share2 className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                <div>
-                  <h2
-                    id="share-session-title"
-                    className="font-display text-base font-semibold theme-text-primary"
-                  >
-                    Share Read-Only Chat Session
-                  </h2>
-                  <p className="text-xs theme-text-secondary">
-                    Anyone with this unique public URL can view a read-only snapshot of this conversation
-                  </p>
-                </div>
+            <header className="flex items-center justify-between gap-4 border-b theme-border theme-subtle px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Share2 className="h-4 w-4 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                <h2
+                  id="share-session-title"
+                  className="font-display text-sm font-semibold theme-text-primary"
+                >
+                  Share read-only session
+                </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setShareModalOpen(false)}
                 aria-label="Close share session modal"
-                className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 items-center justify-center rounded-lg border theme-border theme-surface p-1.5 theme-text-secondary hover:opacity-80"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
             </header>
 
-            <section className="p-4 sm:p-6 space-y-4 text-xs">
-              <div className="rounded-xl border theme-border theme-canvas p-3.5 space-y-1">
+            <section className="p-5 space-y-4 text-xs">
+              <div className="space-y-1 border-b theme-border pb-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-display font-semibold theme-text-primary truncate">
+                  <span className="font-medium theme-text-primary truncate">
                     {activeChatObj?.title ||
                       (messages[0]?.content
                         ? messages[0].content.slice(0, 64)
-                        : 'Current Agent Session')}
+                        : 'Current session')}
                   </span>
                   <span className="font-mono text-[11px] theme-text-muted tabular-nums shrink-0">
                     {messages.length} {messages.length === 1 ? 'message' : 'messages'}
                   </span>
                 </div>
-                <p className="text-[11px] theme-text-secondary">
-                  Credentials, OAuth tokens, and write-action approvals are stripped from public shared snapshots.
+                <p className="text-[11px] theme-text-secondary leading-relaxed">
+                  Anyone with this link can view a read-only snapshot. Credentials, OAuth tokens, and write-action approvals are stripped.
                 </p>
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="public-share-url-input"
-                  className="block font-mono text-[11px] uppercase tracking-wider theme-text-secondary"
+                  className="block text-xs font-medium theme-text-secondary"
                 >
-                  Unique Public Read-Only URL
+                  Public link
                 </label>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <input
@@ -4932,12 +5326,12 @@ export default function App() {
                     readOnly
                     value={shareUrl}
                     onFocus={(e) => e.currentTarget.select()}
-                    className="h-12 sm:h-10 flex-1 rounded-xl border theme-border theme-canvas px-3.5 font-mono text-base md:text-xs theme-text-primary focus:outline-none"
+                    className="h-10 sm:h-9 flex-1 rounded-lg border theme-border theme-canvas px-3 font-mono text-base md:text-xs theme-text-primary focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => handleCopyText('share-session-url', shareUrl)}
-                    className="inline-flex h-12 sm:h-10 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-semibold whitespace-nowrap shrink-0"
+                    className="inline-flex h-10 sm:h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3.5 text-xs font-medium whitespace-nowrap shrink-0"
                   >
                     {copiedKey === 'share-session-url' ? (
                       <>
@@ -4947,7 +5341,7 @@ export default function App() {
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5 shrink-0" />
-                        <span>Copy URL</span>
+                        <span>Copy link</span>
                       </>
                     )}
                   </button>
@@ -4955,7 +5349,7 @@ export default function App() {
               </div>
             </section>
 
-            <footer className="flex flex-wrap items-center justify-between gap-3 border-t theme-border theme-elevated px-4 sm:px-6 py-3.5 text-xs">
+            <footer className="flex flex-wrap items-center justify-between gap-3 border-t theme-border theme-surface px-5 py-3 text-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -4971,16 +5365,16 @@ export default function App() {
                     }
                   }
                 }}
-                className="inline-flex h-11 sm:h-9 items-center justify-center gap-1.5 rounded-xl border theme-border theme-surface px-3.5 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
               >
-                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                <span>Preview Read-Only View</span>
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                <span>Preview snapshot</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShareModalOpen(false)}
-                className="inline-flex h-11 sm:h-9 items-center justify-center rounded-xl border theme-border theme-surface px-4 text-xs font-medium theme-text-secondary hover:opacity-85 transition-opacity"
+                className="inline-flex h-8 items-center justify-center rounded-lg border theme-border theme-elevated theme-hover px-3.5 text-xs font-medium theme-text-secondary"
               >
                 Close
               </button>
@@ -4992,7 +5386,7 @@ export default function App() {
       {reportIssueModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          style={{ backgroundColor: 'rgba(12, 12, 14, 0.72)', backdropFilter: 'blur(6px)' }}
+          style={{ backgroundColor: 'rgba(10, 10, 12, 0.56)', backdropFilter: 'blur(4px)' }}
           role="dialog"
           aria-modal="true"
           aria-labelledby="report-issue-modal-title"
@@ -5000,46 +5394,41 @@ export default function App() {
         >
           <article
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-t-2xl sm:rounded-2xl border theme-border theme-surface theme-text-primary shadow-2xl overflow-hidden max-h-[85dvh] overflow-y-auto animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
+            className="w-full max-w-lg rounded-t-xl sm:rounded-xl border theme-border theme-popover theme-text-primary overflow-hidden max-h-[85dvh] overflow-y-auto animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
           >
-            <header className="flex items-center justify-between gap-4 border-b theme-border theme-elevated px-4 sm:px-6 py-4">
-              <div className="flex items-center gap-2.5">
-                <AlertCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                <div>
-                  <h2
-                    id="report-issue-modal-title"
-                    className="font-display text-base font-semibold theme-text-primary"
-                  >
-                    Report Issue &amp; Workspace Feedback
-                  </h2>
-                  <p className="text-xs theme-text-secondary">
-                    Send an issue report or feedback directly to the engineering team
-                  </p>
-                </div>
+            <header className="flex items-center justify-between gap-4 border-b theme-border theme-subtle px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                <h2
+                  id="report-issue-modal-title"
+                  className="font-display text-sm font-semibold theme-text-primary"
+                >
+                  Report issue
+                </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setReportIssueModalOpen(false)}
                 aria-label="Close report issue modal"
-                className="inline-flex items-center justify-center rounded-lg border theme-border theme-surface px-3 py-1.5 text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
               >
-                <span>✕ Close</span>
+                <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
             </header>
 
-            <section className="p-4 sm:p-6 space-y-4 text-xs">
+            <section className="p-5 space-y-4 text-xs">
               <div className="space-y-1.5">
                 <label
                   htmlFor="issue-category-select"
-                  className="block font-mono text-[11px] uppercase tracking-wider theme-text-secondary"
+                  className="block text-xs font-medium theme-text-secondary"
                 >
-                  Issue Category
+                  Category
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {(
                     [
-                      { id: 'bug', label: 'Bug / Error' },
-                      { id: 'ui', label: 'Mobile / UI' },
+                      { id: 'bug', label: 'Bug' },
+                      { id: 'ui', label: 'Interface' },
                       { id: 'connector', label: 'Connectors' },
                       { id: 'other', label: 'General' }
                     ] as const
@@ -5048,10 +5437,10 @@ export default function App() {
                       key={cat.id}
                       type="button"
                       onClick={() => setIssueCategory(cat.id)}
-                      className={`h-10 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                      className={`h-9 rounded-lg border px-3 text-xs font-medium transition-colors ${
                         issueCategory === cat.id
-                           ? 'theme-btn-primary border-transparent font-semibold'
-                           : 'theme-border theme-canvas theme-text-secondary hover:opacity-85'
+                          ? 'theme-btn-primary border-transparent'
+                          : 'theme-border theme-canvas theme-text-secondary theme-hover'
                       }`}
                     >
                       {cat.label}
@@ -5063,26 +5452,27 @@ export default function App() {
               <div className="space-y-1.5">
                 <label
                   htmlFor="issue-description-textarea"
-                  className="block font-mono text-[11px] uppercase tracking-wider theme-text-secondary"
+                  className="block text-xs font-medium theme-text-secondary"
                 >
-                  Issue Details
+                  Details
                 </label>
                 <textarea
                   id="issue-description-textarea"
                   rows={4}
                   value={issueDescription}
                   onChange={(e) => setIssueDescription(e.target.value)}
-                  placeholder="Describe what happened, steps to reproduce, or what you would like improved…"
-                  className="w-full rounded-xl border theme-border theme-canvas p-3.5 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
+                  placeholder="Describe what happened or steps to reproduce…"
+                  className="w-full rounded-lg border theme-border theme-canvas p-3 text-base md:text-xs theme-text-primary placeholder:opacity-50 focus:outline-none"
                 />
               </div>
 
-              <div className="rounded-xl border theme-border theme-elevated p-3 text-[11px] theme-text-secondary leading-relaxed">
-                Clicking <strong className="theme-text-primary">Send via Email</strong> opens your email client pre-filled with your report details, or you can copy the report text directly.
-              </div>
+              <p className="text-[11px] theme-text-secondary leading-relaxed">
+                Opens your mail client addressed to{' '}
+                <span className="font-mono theme-text-primary">contact@itzinvi.tech</span> with details pre-filled, or copy the report directly.
+              </p>
             </section>
 
-            <footer className="flex flex-wrap items-center justify-between gap-2.5 border-t theme-border theme-elevated px-4 sm:px-6 py-3.5 text-xs">
+            <footer className="flex flex-wrap items-center justify-between gap-2.5 border-t theme-border theme-surface px-5 py-3 text-xs">
               <button
                 type="button"
                 onClick={async () => {
@@ -5099,41 +5489,39 @@ export default function App() {
                     window.setTimeout(() => setIssueCopied(false), 2000);
                   }
                 }}
-                className="inline-flex h-11 sm:h-9 items-center justify-center gap-1.5 rounded-xl border theme-border theme-surface px-3.5 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary"
               >
                 {issueCopied ? (
                   <>
                     <Check className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--status-read)' }} />
-                    <span>Copied Report</span>
+                    <span>Copied</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5 shrink-0" />
-                    <span>Copy Report</span>
+                    <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>Copy report</span>
                   </>
                 )}
               </button>
 
-              <div className="flex items-center gap-2">
-                <a
-                  href={`mailto:itzinvi.official@gmail.com?subject=${encodeURIComponent(
-                    `[Pryzmium ${issueCategory.toUpperCase()}] Issue Report`
-                  )}&body=${encodeURIComponent(
-                    `Category: ${issueCategory.toUpperCase()}\nAccount: ${
-                      user.email || user.displayName || 'Workspace User'
-                    }\nActive Model: ${
-                      models.find((m) => m.id === selectedModelId)?.label || 'Active AI Model'
-                    }\n\nDescription:\n${
-                      issueDescription.trim() || 'Please describe the issue here...'
-                    }`
-                  )}`}
-                  onClick={() => setReportIssueModalOpen(false)}
-                  className="inline-flex h-11 sm:h-9 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-semibold transition-colors"
-                >
-                  <Mail className="h-3.5 w-3.5 shrink-0" />
-                  <span>Send via Email</span>
-                </a>
-              </div>
+              <a
+                href={`mailto:contact@itzinvi.tech?subject=${encodeURIComponent(
+                  `[Pryzmium ${issueCategory.toUpperCase()}] Issue Report`
+                )}&body=${encodeURIComponent(
+                  `Category: ${issueCategory.toUpperCase()}\nAccount: ${
+                    user.email || user.displayName || 'Workspace User'
+                  }\nActive Model: ${
+                    models.find((m) => m.id === selectedModelId)?.label || 'Active AI Model'
+                  }\n\nDescription:\n${
+                    issueDescription.trim() || 'Please describe the issue here...'
+                  }`
+                )}`}
+                onClick={() => setReportIssueModalOpen(false)}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3.5 text-xs font-medium"
+              >
+                <Mail className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>Send via email</span>
+              </a>
             </footer>
           </article>
         </div>
@@ -5163,21 +5551,18 @@ export default function App() {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-              className="relative z-10 flex h-full w-80 max-w-[88vw] flex-col justify-between border-r theme-border theme-surface shadow-2xl"
+              className="relative z-10 flex h-full w-80 max-w-[88vw] flex-col justify-between border-r theme-border theme-surface"
             >
               <div className="flex flex-col min-h-0 flex-1">
-                <div className="flex items-center justify-between gap-3 border-b theme-border px-4 py-3.5">
+                <div className="flex items-center justify-between gap-3 border-b theme-border px-4 h-14">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <button
                       type="button"
                       onClick={() => setIsMenuOpen(false)}
                       aria-label="Close navigation menu"
-                      className="group relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border theme-border theme-elevated theme-text-primary transition-colors hover:opacity-85"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border theme-border theme-elevated theme-hover theme-text-primary"
                     >
-                      <span className="relative flex h-4 w-4 flex-col items-center justify-center">
-                        <span className="absolute h-[1.75px] w-4 rotate-45 rounded-full bg-current transition-transform duration-200" />
-                        <span className="absolute h-[1.75px] w-4 -rotate-45 rounded-full bg-current transition-transform duration-200" />
-                      </span>
+                      <X className="h-4 w-4" strokeWidth={1.75} />
                     </button>
                     <PryzmiumLogo />
                   </div>
@@ -5189,23 +5574,23 @@ export default function App() {
                       setIsMenuOpen(false);
                     }}
                     title="Start New Session (Ctrl+Shift+O)"
-                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-2.5 text-xs font-medium whitespace-nowrap shrink-0"
                   >
-                    <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
-                    <span>New Chat</span>
+                    <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>New chat</span>
                   </button>
                 </div>
 
                 <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
-                  <nav aria-label="Main Menu Navigation" className="space-y-1">
-                    <p className="px-2.5 pb-1 text-[11px] font-mono uppercase tracking-wider theme-text-muted">
-                      Menu
+                  <nav aria-label="Main Menu Navigation" className="space-y-0.5">
+                    <p className="px-2.5 pb-1.5 text-xs font-medium theme-text-muted">
+                      Workspace
                     </p>
                     {(
                       [
-                        { id: 'workspace', label: 'Workspace', icon: LayoutGrid },
+                        { id: 'workspace', label: 'Chat', icon: LayoutGrid },
                         { id: 'connections', label: 'Connectors', icon: Plug },
-                        { id: 'audit', label: 'Audit Logs', icon: ScrollText },
+                        { id: 'audit', label: 'Audit log', icon: ScrollText },
                         { id: 'profile', label: 'Profile', icon: User }
                       ] as const
                     ).map((item) => {
@@ -5220,17 +5605,18 @@ export default function App() {
                             setIsMenuOpen(false);
                           }}
                           aria-current={isActive ? 'page' : undefined}
-                          className={`relative flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition-colors ${
+                          className={`relative flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
                             isActive
-                              ? 'theme-elevated theme-text-primary font-semibold border theme-border'
-                              : 'theme-text-secondary hover:opacity-85'
+                              ? 'theme-elevated theme-text-primary font-medium border theme-border'
+                              : 'border border-transparent theme-text-secondary theme-hover'
                           }`}
                         >
                           <span className="flex items-center gap-2.5">
                             <Icon
                               className="h-4 w-4 shrink-0"
+                              strokeWidth={1.75}
                               style={{
-                                color: isActive ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                                color: isActive ? 'var(--accent-primary)' : 'var(--text-muted)'
                               }}
                             />
                             <span>{item.label}</span>
@@ -5245,11 +5631,9 @@ export default function App() {
                     })}
                   </nav>
 
-                  <div className="space-y-2.5 border-t theme-border pt-3">
-                    <div className="flex items-center justify-between px-2">
-                      <span className="text-[11px] font-mono uppercase tracking-wider theme-text-muted">
-                        Recent Chats
-                      </span>
+                  <div className="space-y-2 border-t theme-border pt-3.5">
+                    <div className="flex items-center justify-between px-2.5">
+                      <span className="text-xs font-medium theme-text-muted">Recent</span>
                       <span className="text-[11px] font-mono theme-text-muted tabular-nums">
                         {chats.length}
                       </span>
@@ -5263,26 +5647,27 @@ export default function App() {
 
                       if (chats.length === 0) {
                         return (
-                          <p className="px-2 text-xs theme-text-muted leading-relaxed">
-                            No saved threads yet. Send a prompt to begin a persistent session.
+                          <p className="px-2.5 text-xs theme-text-muted leading-relaxed">
+                            No saved threads yet.
                           </p>
                         );
                       }
 
                       return (
-                        <div className="space-y-1.5 px-1">
-                          <div className="flex items-center justify-between gap-2 rounded-lg border theme-border theme-canvas px-2.5 py-1.5">
-                            <label className="inline-flex items-center gap-2 text-[11px] font-medium theme-text-secondary cursor-pointer select-none">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 px-2.5 py-1">
+                            <label className="inline-flex items-center gap-2 text-[11px] theme-text-secondary cursor-pointer select-none">
                               <input
                                 type="checkbox"
                                 checked={allSelected}
                                 onChange={() => handleToggleSelectAllSessions(allChatIds)}
                                 aria-label="Select all sessions"
-                                className="h-3.5 w-3.5 rounded border theme-border accent-indigo-600 cursor-pointer"
+                                className="h-3.5 w-3.5 rounded cursor-pointer"
+                                style={{ accentColor: 'var(--accent-primary)' }}
                               />
                               <span>
                                 {selectedChatIds.length > 0
-                                  ? `Selected (${selectedChatIds.length})`
+                                  ? `${selectedChatIds.length} selected`
                                   : 'Select all'}
                               </span>
                             </label>
@@ -5292,12 +5677,8 @@ export default function App() {
                                 type="button"
                                 onClick={handleBatchDeleteSelectedChats}
                                 disabled={isBatchDeletingChats}
-                                className="inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0"
-                                style={{
-                                  borderColor: 'var(--status-destructive)',
-                                  color: 'var(--status-destructive)',
-                                  backgroundColor: 'rgba(220, 38, 38, 0.08)'
-                                }}
+                                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-opacity hover:opacity-85 disabled:opacity-50 whitespace-nowrap shrink-0"
+                                style={{ color: 'var(--status-destructive)' }}
                               >
                                 {isBatchDeletingChats ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -5309,7 +5690,7 @@ export default function App() {
                             )}
                           </div>
 
-                          <ul className="space-y-1">
+                          <ul className="space-y-0.5">
                             {chats.map((chat) => {
                               const isSelected = selectedSet.has(chat.chatId);
                               const isActive = activeChatId === chat.chatId;
@@ -5317,24 +5698,28 @@ export default function App() {
                               const primaryToolLog = auditLogs.find(
                                 (log) => log.chatId === chat.chatId && log.toolName
                               );
-                              const rawModelSlug = (chat.modelId || 'gemini-3.8-flash')
-                                .split('/')
-                                .pop()
-                                ?.replace(/:free$/i, '') || 'model';
+                              const matchedChatModelLabel =
+                                !chat.modelId || chat.modelId === 'pryzmium/orchestrator-auto'
+                                  ? 'Pryzm 1'
+                                  : formatModelDisplayLabel(
+                                      models.find((m) => m.id === chat.modelId)?.label
+                                    ) ||
+                                    formatModelDisplayLabel(chat.modelId.split('/').pop()) ||
+                                    'Pryzm 1';
                               const badgeLabel = primaryToolLog
                                 ? primaryToolLog.toolName.replace(/_/g, ' ')
-                                : rawModelSlug;
+                                : matchedChatModelLabel;
                               const badgeTooltip = primaryToolLog
-                                ? `Tool: ${primaryToolLog.toolName} · Model: ${chat.modelId}`
-                                : `Model: ${chat.modelId}`;
+                                ? `Tool: ${primaryToolLog.toolName} · ${matchedChatModelLabel}`
+                                : matchedChatModelLabel;
 
                               return (
                                 <li
                                   key={chat.chatId}
-                                  className={`group flex items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors ${
+                                  className={`group flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors ${
                                     isActive
-                                      ? 'theme-elevated theme-text-primary font-semibold border theme-border'
-                                      : 'theme-text-secondary hover:opacity-90'
+                                      ? 'theme-elevated theme-text-primary font-medium border theme-border'
+                                      : 'border border-transparent theme-text-secondary theme-hover'
                                   }`}
                                 >
                                   <input
@@ -5342,7 +5727,8 @@ export default function App() {
                                     checked={isSelected}
                                     onChange={() => handleToggleSelectChat(chat.chatId)}
                                     aria-label={`Select session ${chat.title}`}
-                                    className="h-3.5 w-3.5 shrink-0 rounded border theme-border accent-indigo-600 cursor-pointer"
+                                    className="h-3.5 w-3.5 shrink-0 rounded cursor-pointer"
+                                    style={{ accentColor: 'var(--accent-primary)' }}
                                   />
 
                                   {isEditing ? (
@@ -5374,16 +5760,16 @@ export default function App() {
                                         setActiveTab('workspace');
                                         setIsMenuOpen(false);
                                       }}
-                                      className={`flex-1 min-w-0 flex items-center justify-between gap-1.5 text-left text-xs py-0.5 ${
+                                      className={`flex-1 min-w-0 flex items-center justify-between gap-2 text-left text-xs py-0.5 ${
                                         isActive
-                                          ? 'font-semibold theme-text-primary'
+                                          ? 'font-medium theme-text-primary'
                                           : 'theme-text-secondary'
                                       }`}
                                     >
                                       <span className="truncate">{chat.title}</span>
                                       <span
                                         title={badgeTooltip}
-                                        className="shrink-0 max-w-[82px] truncate rounded border theme-border theme-canvas px-1.5 py-0.5 font-mono text-[10px] font-normal theme-text-muted"
+                                        className="shrink-0 max-w-[72px] truncate font-mono text-[10px] theme-text-muted"
                                       >
                                         {badgeLabel}
                                       </span>
@@ -5400,9 +5786,9 @@ export default function App() {
                                         }}
                                         title="Rename chat session"
                                         aria-label={`Rename ${chat.title}`}
-                                        className="rounded-md p-1 theme-text-muted hover:opacity-80"
+                                        className="rounded-md p-1 theme-text-muted hover:theme-text-primary"
                                       >
-                                        <Pencil className="h-3 w-3" />
+                                        <Pencil className="h-3 w-3" strokeWidth={1.75} />
                                       </button>
                                     )}
                                     <button
@@ -5410,9 +5796,9 @@ export default function App() {
                                       onClick={() => void handleDeleteChat(chat.chatId)}
                                       title="Delete chat session"
                                       aria-label={`Delete ${chat.title}`}
-                                      className="rounded-md p-1 theme-text-muted hover:opacity-80"
+                                      className="rounded-md p-1 theme-text-muted hover:theme-text-primary"
                                     >
-                                      <Trash2 className="h-3.5 w-3.5" />
+                                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                                     </button>
                                   </div>
                                 </li>
@@ -5426,20 +5812,20 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="border-t theme-border theme-elevated p-3 space-y-2.5 text-xs">
+              <div className="border-t theme-border theme-elevated p-3 space-y-2 text-xs">
                 <AnimatePresence initial={false}>
                   {isMenuSettingsOpen && (
                     <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.22, ease: 'easeInOut' }}
+                      transition={{ duration: 0.18, ease: 'easeOut' }}
                       className="overflow-hidden"
                     >
-                      <div className="rounded-xl border theme-border theme-surface p-3 space-y-3 mb-1">
+                      <div className="rounded-lg border theme-border theme-surface p-3 space-y-3 mb-1">
                         <div className="flex items-center justify-between border-b theme-border pb-2">
-                          <span className="font-display text-xs font-semibold theme-text-primary">
-                            Quick Settings
+                          <span className="text-xs font-medium theme-text-primary">
+                            Quick settings
                           </span>
                           <div className="flex items-center gap-2">
                             <button
@@ -5449,100 +5835,85 @@ export default function App() {
                                 setIsMenuSettingsOpen(false);
                                 setIsMenuOpen(false);
                               }}
-                              className="text-[11px] font-semibold hover:underline"
+                              className="text-[11px] font-medium hover:underline"
                               style={{ color: 'var(--accent-primary)' }}
                             >
-                              Full Settings
+                              All settings
                             </button>
                             <button
                               type="button"
                               onClick={() => setIsMenuSettingsOpen(false)}
                               aria-label="Close settings panel"
-                              className="rounded p-0.5 theme-text-muted hover:opacity-80"
+                              className="rounded p-0.5 theme-text-muted hover:theme-text-primary"
                             >
-                              <X className="h-3.5 w-3.5" />
+                              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </button>
                           </div>
                         </div>
 
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="font-medium theme-text-primary">Workspace Theme</p>
-                            <div className="flex h-7 items-center gap-1 rounded-lg border theme-border theme-canvas p-0.5">
-                              <button
-                                type="button"
-                                onClick={() => handleChangeTheme('cream')}
-                                aria-pressed={theme === 'cream'}
-                                className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
-                                  theme === 'cream'
-                                    ? 'theme-elevated theme-text-primary font-semibold'
-                                    : 'theme-text-muted hover:opacity-85'
-                                }`}
-                              >
-                                <Sun className="h-3 w-3" />
-                                <span>Cream</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleChangeTheme('dark')}
-                                aria-pressed={theme === 'dark'}
-                                className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
-                                  theme === 'dark'
-                                    ? 'theme-elevated theme-text-primary font-semibold'
-                                    : 'theme-text-muted hover:opacity-85'
-                                }`}
-                              >
-                                <Moon className="h-3 w-3" />
-                                <span>Dark</span>
-                              </button>
-                            </div>
-                          </div>
-                          <p className="text-[11px] theme-text-muted leading-snug">
-                            Switches surface contrast between Cream White and Soft Dark across the app.
-                          </p>
-                        </div>
-
-                        <div className="space-y-1 pt-2 border-t theme-border">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="font-medium theme-text-primary">Auto-Scroll Chat</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs theme-text-secondary">Appearance</p>
+                          <div className="flex h-7 items-center gap-0.5 rounded-md border theme-border theme-subtle p-0.5">
                             <button
                               type="button"
-                              onClick={handleToggleAutoScroll}
-                              aria-pressed={autoScrollEnabled}
-                              className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-[11px] transition-colors ${
-                                autoScrollEnabled
-                                  ? 'theme-btn-primary font-semibold'
-                                  : 'theme-border theme-canvas theme-text-secondary'
+                              onClick={() => handleChangeTheme('dark')}
+                              aria-pressed={theme === 'dark'}
+                              className={`inline-flex h-full items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors ${
+                                theme === 'dark'
+                                  ? 'theme-btn-primary'
+                                  : 'theme-text-muted theme-hover'
                               }`}
                             >
-                              <span>{autoScrollEnabled ? 'On' : 'Off'}</span>
+                              <Moon className="h-3 w-3" strokeWidth={1.75} />
+                              <span>Dark</span>
                             </button>
-                          </div>
-                          <p className="text-[11px] theme-text-muted leading-snug">
-                            Automatically follows new assistant messages to the bottom of the chat view.
-                          </p>
-                        </div>
-
-                        <div className="rounded-lg border theme-border theme-canvas p-2.5 space-y-1.5 theme-text-primary">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[10px] font-semibold uppercase tracking-wider theme-text-primary">
-                              Storage &amp; Telemetry
-                            </span>
                             <button
                               type="button"
-                              onClick={() => {
-                                setIsMenuSettingsOpen(false);
-                                setIsMenuOpen(false);
-                                openCookieModal();
-                              }}
-                              className="rounded border theme-border theme-elevated px-2 py-0.5 font-mono text-[10px] font-semibold theme-text-primary hover:opacity-85 transition-opacity"
+                              onClick={() => handleChangeTheme('cream')}
+                              aria-pressed={theme === 'cream'}
+                              className={`inline-flex h-full items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors ${
+                                theme === 'cream'
+                                  ? 'theme-btn-primary'
+                                  : 'theme-text-muted theme-hover'
+                              }`}
                             >
-                              Manage
+                              <Sun className="h-3 w-3" strokeWidth={1.75} />
+                              <span>Light</span>
                             </button>
                           </div>
-                          <p className="font-mono text-[10px] theme-text-secondary">
-                            Essential: On · Analytics: {cookiePreferences?.analytics ? 'On' : 'Off'} · Functional: {cookiePreferences?.functional ? 'On' : 'Off'}
-                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t theme-border">
+                          <p className="text-xs theme-text-secondary">Auto-scroll</p>
+                          <button
+                            type="button"
+                            onClick={handleToggleAutoScroll}
+                            aria-pressed={autoScrollEnabled}
+                            className={`inline-flex h-7 items-center rounded-md border px-2.5 font-mono text-[11px] transition-colors ${
+                              autoScrollEnabled
+                                ? 'theme-btn-primary border-transparent'
+                                : 'theme-border theme-canvas theme-text-secondary'
+                            }`}
+                          >
+                            <span>{autoScrollEnabled ? 'On' : 'Off'}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t theme-border">
+                          <span className="text-[11px] theme-text-secondary">
+                            Storage &amp; cookies
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsMenuSettingsOpen(false);
+                              setIsMenuOpen(false);
+                              openCookieModal();
+                            }}
+                            className="text-[11px] font-medium theme-text-primary hover:underline"
+                          >
+                            Manage
+                          </button>
                         </div>
                       </div>
                     </motion.div>
@@ -5556,21 +5927,18 @@ export default function App() {
                       setActiveTab('settings');
                       setIsMenuOpen(false);
                     }}
-                    className={`flex flex-1 items-center justify-between rounded-xl border px-3 py-2.5 text-xs font-medium transition-colors ${
+                    className={`flex flex-1 h-9 items-center justify-between rounded-lg border px-2.5 text-xs font-medium transition-colors ${
                       activeTab === 'settings'
-                        ? 'theme-border-strong theme-surface theme-text-primary font-semibold'
-                        : 'theme-border theme-canvas theme-text-primary hover:opacity-90'
+                        ? 'theme-border-strong theme-surface theme-text-primary'
+                        : 'theme-border theme-canvas theme-text-primary theme-hover'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5">
-                      <Settings
-                        className="h-4 w-4 shrink-0"
-                        style={{ color: 'var(--accent-primary)' }}
-                      />
+                    <span className="flex items-center gap-2">
+                      <Settings className="h-3.5 w-3.5 shrink-0 theme-text-muted" strokeWidth={1.75} />
                       <span>Settings</span>
                     </span>
                     <span className="text-[11px] font-mono theme-text-muted">
-                      {theme === 'cream' ? 'Cream' : 'Dark'} · {autoScrollEnabled ? 'Scroll On' : 'Scroll Off'}
+                      {theme === 'cream' ? 'Light' : 'Dark'}
                     </span>
                   </button>
 
@@ -5579,13 +5947,13 @@ export default function App() {
                     onClick={() => setIsMenuSettingsOpen((prev) => !prev)}
                     aria-expanded={isMenuSettingsOpen}
                     aria-label="Toggle quick settings drawer"
-                    title="Quick settings slider"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border theme-border theme-canvas theme-text-secondary hover:opacity-85 transition-opacity"
+                    title="Quick settings"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border theme-border theme-canvas theme-hover theme-text-secondary"
                   >
                     {isMenuSettingsOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
                     ) : (
-                      <ChevronUp className="h-3.5 w-3.5" />
+                      <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
                     )}
                   </button>
                 </div>
@@ -5597,38 +5965,35 @@ export default function App() {
                       setIsMenuOpen(false);
                       setReportIssueModalOpen(true);
                     }}
-                    className="flex flex-1 items-center justify-between rounded-xl border theme-border theme-canvas px-3 py-2.5 text-xs font-medium theme-text-primary hover:opacity-90 transition-colors"
+                    className="flex flex-1 h-9 items-center justify-between rounded-lg border theme-border theme-canvas theme-hover px-2.5 text-xs font-medium theme-text-primary"
                   >
-                    <span className="flex items-center gap-2.5">
-                      <AlertCircle
-                        className="h-4 w-4 shrink-0"
-                        style={{ color: 'var(--accent-primary)' }}
-                      />
-                      <span>Report Issue</span>
+                    <span className="flex items-center gap-2">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 theme-text-muted" strokeWidth={1.75} />
+                      <span>Report issue</span>
                     </span>
                     <span className="font-mono text-[11px] theme-text-muted">Feedback</span>
                   </button>
 
                   <a
-                    href="mailto:itzinvi.official@gmail.com?subject=Pryzmium%20Workspace%20Issue%20Report"
-                    title="Email support directly (itzinvi.official@gmail.com)"
+                    href="mailto:contact@itzinvi.tech?subject=Pryzmium%20Workspace%20Issue%20Report"
+                    title="Email support directly (contact@itzinvi.tech)"
                     aria-label="Email issue report directly"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border theme-border theme-canvas theme-text-secondary hover:opacity-85 transition-opacity"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border theme-border theme-canvas theme-hover theme-text-secondary"
                   >
-                    <Mail className="h-3.5 w-3.5" />
+                    <Mail className="h-3.5 w-3.5" strokeWidth={1.75} />
                   </a>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="flex items-center justify-between gap-1.5 pt-1">
                   <button
                     type="button"
                     onClick={() => {
                       setActiveTab('profile');
                       setIsMenuOpen(false);
                     }}
-                    className="inline-flex min-w-0 flex-1 items-center gap-2 rounded-xl border theme-border theme-canvas px-3 py-2 text-left text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity"
+                    className="inline-flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border theme-border theme-canvas theme-hover px-2.5 text-left text-xs font-medium theme-text-primary"
                   >
-                    <User className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                    <User className="h-3.5 w-3.5 shrink-0 theme-text-muted" strokeWidth={1.75} />
                     <span className="truncate">
                       {profile?.displayName || user.displayName || user.email}
                     </span>
@@ -5639,9 +6004,9 @@ export default function App() {
                     onClick={logoutUser}
                     title="Sign out"
                     aria-label="Sign out"
-                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border theme-border theme-canvas px-3 text-xs font-medium theme-text-secondary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-canvas theme-hover px-2.5 text-xs font-medium theme-text-secondary whitespace-nowrap shrink-0"
                   >
-                    <LogOut className="h-3.5 w-3.5 shrink-0" />
+                    <LogOut className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span>Sign out</span>
                   </button>
                 </div>
@@ -5651,60 +6016,26 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b theme-border theme-surface px-3.5 sm:px-6 min-h-16 sm:min-h-14 py-2">
-        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
-          <motion.button
+      <header className="sticky top-0 z-30 shrink-0 flex items-center justify-between gap-3 border-b theme-border theme-surface px-3.5 sm:px-5 h-14">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <button
             type="button"
-            whileTap={{ scale: 0.94 }}
             onClick={() => setIsMenuOpen((prev) => !prev)}
             aria-expanded={isMenuOpen}
             aria-label="Open navigation and settings menu"
-            title="Navigation & Settings Menu"
-            className={`group relative inline-flex h-11 w-11 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl border shadow-xs touch-manipulation select-none transition-colors duration-150 focus-visible:outline-none ${
+            title="Navigation menu"
+            className={`group relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border touch-manipulation select-none transition-colors ${
               isMenuOpen
                 ? 'theme-btn-primary border-transparent'
-                : 'theme-border-strong theme-elevated theme-text-primary hover:opacity-90'
+                : 'theme-border theme-elevated theme-hover theme-text-primary'
             }`}
           >
-            <span className="relative flex w-4.5 flex-col items-start justify-center gap-[4.5px] overflow-hidden">
-              <motion.span
-                initial={false}
-                animate={
-                  isMenuOpen
-                    ? { rotate: 45, y: 6.25, x: 0, width: 18 }
-                    : { rotate: 0, y: 0, x: 0, width: 18 }
-                }
-                transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-                className="h-[1.75px] rounded-full bg-current block origin-center"
-              />
-              <motion.span
-                initial={false}
-                animate={
-                  isMenuOpen
-                    ? { opacity: 0, x: -12, width: 0 }
-                    : { opacity: 1, x: 0, width: 13 }
-                }
-                transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-                className="h-[1.75px] rounded-full bg-current block group-hover:w-[18px] transition-[width] duration-200"
-              />
-              <motion.span
-                initial={false}
-                animate={
-                  isMenuOpen
-                    ? { rotate: -45, y: -6.25, x: 0, width: 18 }
-                    : { rotate: 0, y: 0, x: 0, width: 15 }
-                }
-                transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-                className="h-[1.75px] rounded-full bg-current block origin-center group-hover:w-[18px] transition-[width] duration-200"
-              />
+            <span className="relative flex w-4 flex-col items-start justify-center gap-[4px] overflow-hidden">
+              <span className="h-[1.5px] w-4 rounded-full bg-current block" />
+              <span className="h-[1.5px] w-3 rounded-full bg-current block" />
+              <span className="h-[1.5px] w-4 rounded-full bg-current block" />
             </span>
-          </motion.button>
-
-          <span
-            aria-hidden="true"
-            className="h-6 w-px shrink-0"
-            style={{ backgroundColor: 'var(--border-strong)' }}
-          />
+          </button>
 
           <a
             href="#workspace"
@@ -5713,10 +6044,73 @@ export default function App() {
               setActiveTab('workspace');
             }}
             aria-label="Pryzmium Workspace"
-            className="inline-flex items-center shrink-0 pl-0.5"
+            className="inline-flex items-center shrink-0"
           >
             <PryzmiumLogo />
           </a>
+
+          <span
+            aria-hidden="true"
+            className="h-4 w-px shrink-0"
+            style={{ backgroundColor: 'var(--border-strong)' }}
+          />
+
+          <nav
+            aria-label="Primary sections"
+            className="hidden lg:flex items-center gap-1 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('workspace')}
+              aria-current={activeTab === 'workspace' ? 'page' : undefined}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                activeTab === 'workspace'
+                  ? 'theme-subtle theme-text-primary font-semibold'
+                  : 'theme-text-muted theme-hover'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Workspace</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('connections')}
+              aria-current={activeTab === 'connections' ? 'page' : undefined}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                activeTab === 'connections'
+                  ? 'theme-subtle theme-text-primary font-semibold'
+                  : 'theme-text-muted theme-hover'
+              }`}
+            >
+              <Plug className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Connectors</span>
+              <span
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  hasGoogleToken ? 'status-dot-active' : 'status-dot-downtime'
+                }`}
+                title={
+                  hasGoogleToken
+                    ? 'Google Workspace running'
+                    : 'Google Workspace not connected'
+                }
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              aria-current={activeTab === 'audit' ? 'page' : undefined}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                activeTab === 'audit'
+                  ? 'theme-subtle theme-text-primary font-semibold'
+                  : 'theme-text-muted theme-hover'
+              }`}
+            >
+              <ScrollText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Audit log</span>
+            </button>
+          </nav>
 
           {activeTab === 'workspace' ? (
             <div className="min-w-0">
@@ -5727,12 +6121,11 @@ export default function App() {
               />
             </div>
           ) : (
-            <span className="text-xs font-mono theme-text-muted capitalize truncate">
-              ·{' '}
+            <span className="lg:hidden text-xs font-medium theme-text-secondary truncate">
               {activeTab === 'connections'
                 ? 'Connectors'
                 : activeTab === 'audit'
-                  ? 'Audit Logs'
+                  ? 'Audit log'
                   : activeTab === 'settings'
                     ? 'Settings'
                     : 'Profile'}
@@ -5747,9 +6140,9 @@ export default function App() {
               disabled={isCreatingShare}
               onClick={handleShareCurrentSession}
               title="Share read-only session link"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border theme-border theme-elevated px-3 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0 disabled:opacity-50"
             >
-              <Share2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+              <Share2 className="h-3.5 w-3.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
               <span className="hidden sm:inline">{isCreatingShare ? 'Sharing…' : 'Share'}</span>
             </button>
           )}
@@ -5758,10 +6151,10 @@ export default function App() {
             type="button"
             onClick={handleCreateNewSession}
             title="Start New Session (Ctrl+Shift+O)"
-            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3 text-xs font-medium whitespace-nowrap shrink-0"
           >
-            <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">New Chat</span>
+            <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="hidden sm:inline">New chat</span>
           </button>
         </div>
       </header>
@@ -5819,74 +6212,67 @@ export default function App() {
 
       {activeTab === 'settings' && (
         <main className="flex-1 overflow-y-auto animate-view-enter">
-          <div className="mx-auto max-w-4xl px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-8">
-            <header className="space-y-1.5 border-b theme-border pb-6">
-              <p
-                className="text-xs font-mono uppercase tracking-wider"
-                style={{ color: 'var(--accent-primary)' }}
-              >
-                Workspace Configuration
-              </p>
-              <h1 className="font-display text-2xl font-semibold theme-text-primary">
-                Settings &amp; Interface Preferences
+          <div className="mx-auto max-w-4xl px-4 sm:px-6 md:px-8 py-6 sm:py-8 space-y-6">
+            <header className="space-y-1 border-b theme-border pb-6">
+              <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em] theme-text-primary">
+                Settings
               </h1>
-              <p className="text-sm theme-text-secondary max-w-2xl leading-relaxed">
-                All workspace appearance, scrolling behavior, composer keybindings, and message display options are configured exclusively here. Each setting includes a summary of how it works.
+              <p className="text-xs sm:text-sm theme-text-secondary max-w-xl leading-relaxed">
+                Configure appearance, scrolling behavior, composer keybindings, and message density.
               </p>
             </header>
 
-            <section aria-label="Workspace Settings List" className="space-y-4">
-              <article className="rounded-2xl border theme-border theme-elevated p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <section
+              aria-label="Workspace settings"
+              className="rounded-xl border theme-border theme-surface divide-y theme-border overflow-hidden"
+            >
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-xl">
-                  <h2 className="font-display text-base font-semibold theme-text-primary">
-                    1. Workspace Color Theme
-                  </h2>
+                  <h2 className="text-sm font-medium theme-text-primary">Appearance</h2>
                   <p className="text-xs theme-text-secondary leading-relaxed">
-                    Controls the surface color palette and contrast across the entire application. Choose Cream White for warm daylight clarity or Soft Dark to reduce eye strain in low-light environments.
+                    Choose between Dark (default) and Light neutral surface palettes across the workspace.
                   </p>
                 </div>
 
                 <div
                   role="group"
-                  aria-label="Workspace Color Theme"
-                  className="flex h-10 items-center gap-1 rounded-xl border theme-border theme-surface p-1 shrink-0"
+                  aria-label="Workspace theme"
+                  className="flex h-9 items-center gap-1 rounded-lg border theme-border theme-subtle p-1 shrink-0"
                 >
-                  <button
-                    type="button"
-                    onClick={() => handleChangeTheme('cream')}
-                    aria-pressed={theme === 'cream'}
-                    className={`inline-flex h-full items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      theme === 'cream'
-                        ? 'theme-btn-primary font-semibold'
-                        : 'theme-text-secondary hover:opacity-85'
-                    }`}
-                  >
-                    <Sun className="h-3.5 w-3.5 shrink-0" />
-                    <span>Cream White</span>
-                  </button>
                   <button
                     type="button"
                     onClick={() => handleChangeTheme('dark')}
                     aria-pressed={theme === 'dark'}
-                    className={`inline-flex h-full items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex h-full items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       theme === 'dark'
-                        ? 'theme-btn-primary font-semibold'
-                        : 'theme-text-secondary hover:opacity-85'
+                        ? 'theme-btn-primary'
+                        : 'theme-text-muted theme-hover'
                     }`}
                   >
-                    <Moon className="h-3.5 w-3.5 shrink-0" />
-                    <span>Soft Dark</span>
+                    <Moon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>Dark</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleChangeTheme('cream')}
+                    aria-pressed={theme === 'cream'}
+                    className={`inline-flex h-full items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      theme === 'cream'
+                        ? 'theme-btn-primary'
+                        : 'theme-text-muted theme-hover'
+                    }`}
+                  >
+                    <Sun className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>Light</span>
                   </button>
                 </div>
-              </article>
+              </div>
 
-              <article className="rounded-2xl border theme-border theme-elevated p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-xl">
-                  <h2 className="font-display text-base font-semibold theme-text-primary">
-                    2. Automatic Chat Scrolling
-                  </h2>
+                  <h2 className="text-sm font-medium theme-text-primary">Auto-scroll</h2>
                   <p className="text-xs theme-text-secondary leading-relaxed">
-                    Automatically scrolls the active conversation to the newest line as the assistant generates replies. Disable this option if you prefer to read earlier messages without the view jumping downward.
+                    Keep the conversation pinned to the latest line as responses arrive.
                   </p>
                 </div>
 
@@ -5894,23 +6280,21 @@ export default function App() {
                   type="button"
                   onClick={handleToggleAutoScroll}
                   aria-pressed={autoScrollEnabled}
-                  className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl border px-4 font-mono text-xs transition-colors shrink-0 ${
+                  className={`inline-flex h-9 items-center justify-center rounded-lg border px-3.5 font-mono text-xs transition-colors shrink-0 ${
                     autoScrollEnabled
-                      ? 'theme-btn-primary font-semibold'
-                      : 'theme-border theme-surface theme-text-secondary hover:opacity-85'
+                      ? 'theme-btn-primary border-transparent'
+                      : 'theme-border theme-surface theme-text-secondary theme-hover'
                   }`}
                 >
-                  <span>{autoScrollEnabled ? 'Auto-Scroll: On' : 'Auto-Scroll: Off'}</span>
+                  <span>{autoScrollEnabled ? 'On' : 'Off'}</span>
                 </button>
-              </article>
+              </div>
 
-              <article className="rounded-2xl border theme-border theme-elevated p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-xl">
-                  <h2 className="font-display text-base font-semibold theme-text-primary">
-                    3. Enter Key Sends Prompt
-                  </h2>
+                  <h2 className="text-sm font-medium theme-text-primary">Send with Enter</h2>
                   <p className="text-xs theme-text-secondary leading-relaxed">
-                    Determines how the chat input box responds when you press Enter. When enabled, pressing Enter immediately dispatches your message; when disabled, only Ctrl+Enter (or Cmd+Enter) sends the prompt.
+                    Send prompts immediately on Enter, or require Ctrl+Enter / Cmd+Enter.
                   </p>
                 </div>
 
@@ -5918,23 +6302,21 @@ export default function App() {
                   type="button"
                   onClick={handleToggleEnterToSend}
                   aria-pressed={enterToSend}
-                  className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl border px-4 font-mono text-xs transition-colors shrink-0 ${
+                  className={`inline-flex h-9 items-center justify-center rounded-lg border px-3.5 font-mono text-xs transition-colors shrink-0 ${
                     enterToSend
-                      ? 'theme-btn-primary font-semibold'
-                      : 'theme-border theme-surface theme-text-secondary hover:opacity-85'
+                      ? 'theme-btn-primary border-transparent'
+                      : 'theme-border theme-surface theme-text-secondary theme-hover'
                   }`}
                 >
-                  <span>{enterToSend ? 'Enter to Send: On' : 'Ctrl+Enter Only'}</span>
+                  <span>{enterToSend ? 'Enter' : 'Ctrl+Enter'}</span>
                 </button>
-              </article>
+              </div>
 
-              <article className="rounded-2xl border theme-border theme-elevated p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-xl">
-                  <h2 className="font-display text-base font-semibold theme-text-primary">
-                    4. Agent Tool Execution Traces
-                  </h2>
+                  <h2 className="text-sm font-medium theme-text-primary">Tool execution traces</h2>
                   <p className="text-xs theme-text-secondary leading-relaxed">
-                    Shows or hides the inline tool execution trace cards inside assistant replies, including tool names, read/write risk classifications, and execution duration in milliseconds.
+                    Show inline tool execution records, risk levels, and latency inside replies.
                   </p>
                 </div>
 
@@ -5942,23 +6324,21 @@ export default function App() {
                   type="button"
                   onClick={handleToggleShowToolTraces}
                   aria-pressed={showToolTraces}
-                  className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl border px-4 font-mono text-xs transition-colors shrink-0 ${
+                  className={`inline-flex h-9 items-center justify-center rounded-lg border px-3.5 font-mono text-xs transition-colors shrink-0 ${
                     showToolTraces
-                      ? 'theme-btn-primary font-semibold'
-                      : 'theme-border theme-surface theme-text-secondary hover:opacity-85'
+                      ? 'theme-btn-primary border-transparent'
+                      : 'theme-border theme-surface theme-text-secondary theme-hover'
                   }`}
                 >
-                  <span>{showToolTraces ? 'Traces: Visible' : 'Traces: Hidden'}</span>
+                  <span>{showToolTraces ? 'Visible' : 'Hidden'}</span>
                 </button>
-              </article>
+              </div>
 
-              <article className="rounded-2xl border theme-border theme-elevated p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-xl">
-                  <h2 className="font-display text-base font-semibold theme-text-primary">
-                    5. Conversation Message Density
-                  </h2>
+                  <h2 className="text-sm font-medium theme-text-primary">Message density</h2>
                   <p className="text-xs theme-text-secondary leading-relaxed">
-                    Adjusts vertical spacing and card padding between chat messages. Compact mode reduces whitespace so you can scan more messages and code blocks at once.
+                    Compact mode tightens message padding so more code and output fit on screen.
                   </p>
                 </div>
 
@@ -5966,54 +6346,45 @@ export default function App() {
                   type="button"
                   onClick={handleToggleCompactMessages}
                   aria-pressed={compactMessages}
-                  className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl border px-4 font-mono text-xs transition-colors shrink-0 ${
+                  className={`inline-flex h-9 items-center justify-center rounded-lg border px-3.5 font-mono text-xs transition-colors shrink-0 ${
                     compactMessages
-                      ? 'theme-btn-primary font-semibold'
-                      : 'theme-border theme-surface theme-text-secondary hover:opacity-85'
+                      ? 'theme-btn-primary border-transparent'
+                      : 'theme-border theme-surface theme-text-secondary theme-hover'
                   }`}
                 >
-                  <span>{compactMessages ? 'Density: Compact' : 'Density: Standard'}</span>
+                  <span>{compactMessages ? 'Compact' : 'Standard'}</span>
                 </button>
-              </article>
+              </div>
 
-              <article className="rounded-2xl border theme-border theme-elevated p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-xl">
-                  <h2 className="font-display text-base font-semibold theme-text-primary">
-                    6. Workspace Keyboard Shortcuts
-                  </h2>
+                  <h2 className="text-sm font-medium theme-text-primary">Keyboard shortcuts</h2>
                   <p className="text-xs theme-text-secondary leading-relaxed">
-                    Displays the reference guide of keyboard hotkeys for sending prompts (Ctrl+Enter), clearing the composer (Ctrl+K), starting a new chat (Ctrl+Shift+O), and sharing sessions (Ctrl+Shift+S).
+                    View hotkeys for sending prompts, clearing input, starting sessions, and sharing.
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setShortcutsModalOpen(true)}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border theme-border theme-surface px-4 font-mono text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity shrink-0"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-surface theme-hover px-3.5 text-xs font-medium theme-text-primary shrink-0"
                 >
-                  <Keyboard className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                  <span>View Shortcuts (Ctrl+/)</span>
+                  <Keyboard className="h-3.5 w-3.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                  <span>View shortcuts</span>
                 </button>
-              </article>
+              </div>
 
-              <article className="rounded-2xl border theme-border theme-elevated p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 theme-text-primary">
-                <div className="space-y-2 max-w-xl">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-display text-base font-semibold theme-text-primary">
-                      7. Cookie &amp; Storage Performance Governance
-                    </h2>
-                    <span className="rounded-md border theme-border theme-surface px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider theme-text-primary">
-                      Essential Active
-                    </span>
-                    <span className="rounded-md border theme-border theme-canvas px-2 py-0.5 font-mono text-[10px] theme-text-secondary">
-                      Analytics: {cookiePreferences?.analytics ? 'Enabled' : 'Disabled'}
-                    </span>
-                    <span className="rounded-md border theme-border theme-canvas px-2 py-0.5 font-mono text-[10px] theme-text-secondary">
-                      Functional: {cookiePreferences?.functional ? 'Enabled' : 'Disabled'}
-                    </span>
-                  </div>
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1 max-w-xl">
+                  <h2 className="text-sm font-medium theme-text-primary">
+                    Privacy &amp; storage
+                  </h2>
                   <p className="text-xs theme-text-secondary leading-relaxed">
-                    Configure local storage, performance telemetry, and functional preference persistence, or inspect the full Legal &amp; Trust Center documentation.
+                    Configure cookie preferences or inspect legal documentation.
+                  </p>
+                  <p className="font-mono text-[11px] theme-text-muted">
+                    Essential on · Analytics {cookiePreferences?.analytics ? 'on' : 'off'} · Functional{' '}
+                    {cookiePreferences?.functional ? 'on' : 'off'}
                   </p>
                 </div>
 
@@ -6021,20 +6392,20 @@ export default function App() {
                   <button
                     type="button"
                     onClick={openCookieModal}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl theme-btn-primary px-4 font-mono text-xs font-semibold transition-colors"
+                    className="inline-flex h-9 items-center justify-center rounded-lg border theme-border theme-surface theme-hover px-3.5 text-xs font-medium theme-text-primary"
                   >
-                    <span>Cookie Preferences</span>
+                    Cookie preferences
                   </button>
                   <button
                     type="button"
                     onClick={() => openLegalHub('terms')}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border theme-border theme-surface px-4 font-mono text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity"
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-surface theme-hover px-3.5 text-xs font-medium theme-text-primary"
                   >
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                    <span>Legal Center</span>
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                    <span>Legal center</span>
                   </button>
                 </div>
-              </article>
+              </div>
             </section>
           </div>
         </main>
@@ -6045,69 +6416,84 @@ export default function App() {
           <main className="flex-1 flex flex-col overflow-hidden theme-canvas">
             <div className="flex-1 min-h-0 flex flex-col">
               {messages.length === 0 ? (
-                <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 sm:py-10">
-                  <div className="mx-auto max-w-3xl space-y-6">
-                    <div className="rounded-2xl border theme-border theme-elevated p-5 sm:p-7 space-y-5">
-                      <div className="space-y-1.5">
-                        <h2 className="font-display text-lg sm:text-xl font-semibold theme-text-primary">
-                          How can I help you today?
-                        </h2>
-                        <p className="text-xs theme-text-secondary leading-relaxed">
-                          Choose a model above or start with a workspace task below. Open the top-left menu anytime to switch sessions, manage connectors, inspect audit logs, or adjust settings.
-                        </p>
-                      </div>
+                <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-8 sm:pt-12 pb-8">
+                  <div className="mx-auto w-full max-w-3xl space-y-6">
+                    <div className="space-y-2">
+                      <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.025em] theme-text-primary">
+                        Pryzmium
+                      </h1>
+                      <p className="text-sm sm:text-[15px] theme-text-muted max-w-xl leading-relaxed">
+                        Execute multi-step workflows across your code, live web research, and workspace apps with clear approval gates.
+                      </p>
+                    </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {[
-                          {
-                            title: 'Google Search Grounding',
-                            prompt:
-                              'Use Google Search to find the latest breakthroughs in solid-state batteries in 2026 and list the source links.'
-                          },
-                          {
-                            title: 'Google Maps Places',
-                            prompt:
-                              'Use Google Maps to find top-rated specialty coffee roasters in San Francisco and include their Maps links.'
-                          },
-                          {
-                            title: 'Save a Workspace Note',
-                            prompt:
-                              'List my current Workspace Notes, then create a new note titled "Q4 Launch Checklist" with tag "product" and content "Verify OAuth scopes for Docs and Tasks."'
-                          },
-                          {
-                            title: 'Create a Google Doc',
-                            prompt:
-                              'Create a new Google Doc titled "Weekly Engineering Sync" with initial content "Agenda: 1. Agent Connectors 2. Security Audit".'
-                          },
-                          {
-                            title: 'Check Tasks & Calendar',
-                            prompt:
-                              'List my items in Google Tasks and check my upcoming events on Google Calendar.'
-                          },
-                          {
-                            title: 'Summarize Recent Gmail',
-                            prompt:
-                              'Search my Gmail for the latest 5 emails and summarize them clearly.'
-                          }
-                        ].map((item) => (
-                          <button
-                            key={item.title}
-                            type="button"
-                            onClick={() => handleSendMessage(undefined, item.prompt)}
-                            className="flex items-center justify-between gap-3 rounded-xl border theme-border theme-surface p-3.5 sm:p-4 text-left hover:opacity-85 transition-opacity"
-                          >
-                            <div className="space-y-1 min-w-0">
-                              <p className="font-display text-xs font-semibold theme-text-primary">
-                                {item.title}
-                              </p>
-                              <p className="text-[11px] theme-text-secondary line-clamp-2 leading-relaxed">
-                                {item.prompt}
-                              </p>
-                            </div>
-                            <ChevronRight className="h-4 w-4 theme-text-muted shrink-0" />
-                          </button>
-                        ))}
-                      </div>
+                    <div className="rounded-xl border theme-border theme-surface overflow-hidden grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 theme-border">
+                      {[
+                        {
+                          title: 'Triage inbox & draft replies',
+                          description:
+                            'Triage my inbox, create follow-up tasks, and draft replies for urgent emails.',
+                          prompt:
+                            'Triage my inbox, create tasks for urgent follow-ups, and draft replies for the highest-priority emails.'
+                        },
+                        {
+                          title: 'Review issues & open a PR',
+                          description:
+                            'Inspect open repository issues and propose a unified diff and PR for the smallest fix.',
+                          prompt:
+                            'Review the open issues in my repo and draft a unified diff and PR plan for the smallest one.'
+                        },
+                        {
+                          title: 'Research, save Doc & schedule',
+                          description:
+                            'Research top competitors, save a summary Google Doc, and add follow-ups to Calendar.',
+                          prompt:
+                            'Research our top competitors, save a concise summary in a Google Doc, and add follow-up milestones to Google Calendar.'
+                        },
+                        {
+                          title: 'Weekly commit digest',
+                          description:
+                            'Summarize this week’s commits and draft an engineering update email for the team.',
+                          prompt:
+                            'Summarize this week’s commits and draft a concise email update for the team.'
+                        },
+                        {
+                          title: 'Live web research',
+                          description:
+                            'Look up recent developments on the live web and return verified source links.',
+                          prompt:
+                            'Research the latest breakthroughs in solid-state batteries in 2026 and list verified source links.'
+                        },
+                        {
+                          title: 'Summarize inbox',
+                          description:
+                            'Read my latest 5 emails and summarize key decisions and action items.',
+                          prompt:
+                            'Find my latest 5 emails and summarize the key action items clearly.'
+                        }
+                      ].map((item, idx) => (
+                        <button
+                          key={item.title}
+                          type="button"
+                          onClick={() => handleSendMessage(undefined, item.prompt)}
+                          className={`group flex items-start justify-between gap-3 p-4 sm:p-5 text-left theme-hover transition-colors ${
+                            idx % 2 === 1 ? 'sm:border-l theme-border' : ''
+                          } ${idx >= 2 ? 'sm:border-t theme-border' : ''}`}
+                        >
+                          <div className="space-y-1.5 min-w-0">
+                            <p className="text-[15px] font-semibold theme-text-primary leading-snug">
+                              {item.title}
+                            </p>
+                            <p className="text-[13.5px] theme-text-muted line-clamp-2 leading-relaxed">
+                              {item.description}
+                            </p>
+                          </div>
+                          <ChevronRight
+                            className="h-4 w-4 mt-1 theme-text-muted shrink-0 transition-all group-hover:translate-x-0.5 group-hover:text-[var(--accent-text)]"
+                            strokeWidth={1.75}
+                          />
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -6124,6 +6510,7 @@ export default function App() {
                       messages,
                       models,
                       pendingActionsMap,
+                      activityRunsByMessageId,
                       isRunningAgent,
                       confirmingActionId,
                       retryingToolKey,
@@ -6147,13 +6534,10 @@ export default function App() {
                       type="button"
                       onClick={handleJumpToBottom}
                       aria-label="Jump to Bottom"
-                      className="absolute bottom-4 right-4 sm:right-6 z-20 inline-flex items-center gap-1.5 rounded-xl border theme-border theme-surface px-3.5 py-2 text-xs font-medium theme-text-primary shadow-md hover:opacity-90 transition-opacity"
+                      className="absolute bottom-4 right-4 sm:right-6 z-20 inline-flex h-8 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary shadow-sm"
                     >
-                      <ArrowDown
-                        className="h-3.5 w-3.5"
-                        style={{ color: 'var(--accent-primary)' }}
-                      />
-                      <span>Jump to Bottom</span>
+                      <ArrowDown className="h-3.5 w-3.5 theme-text-secondary" strokeWidth={1.75} />
+                      <span>Latest</span>
                     </button>
                   )}
                 </div>
@@ -6163,20 +6547,32 @@ export default function App() {
                 <div className="px-3.5 sm:px-6 pb-3">
                   <div className="mx-auto max-w-3xl space-y-2.5">
                     {isRunningAgent && (
-                      <div className="rounded-xl border theme-border theme-elevated p-3 sm:p-3.5 flex items-center justify-between gap-3 theme-text-primary">
-                        <div className="flex items-center gap-2 text-xs font-mono theme-text-primary truncate">
-                          <Terminal className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                          <span className="truncate">Generating response…</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleStopStream}
-                          className="inline-flex items-center gap-1.5 rounded-lg border theme-border theme-surface px-3 py-1.5 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
-                        >
-                          <Square className="h-3 w-3" style={{ color: 'var(--status-destructive)' }} />
-                          <span>Stop</span>
-                        </button>
-                      </div>
+                      <AgentActivityTimeline
+                        mode="live"
+                        run={
+                          liveActivityRun || {
+                            runId: 'active_run',
+                            uid: user?.uid || '',
+                            chatId: activeChatId || '',
+                            status: 'running',
+                            requestedModelId: selectedModelId,
+                            steps: [
+                              {
+                                id: 'active_pending',
+                                phase: 'thinking',
+                                status: 'running',
+                                title: 'Working on your request…',
+                                timestampMs: Date.now()
+                              }
+                            ],
+                            startedAtMs: Date.now(),
+                            updatedAtMs: Date.now(),
+                            expiresAtMs: Date.now() + 30 * 60 * 1000
+                          }
+                        }
+                        cloudSynced={liveActivityCloudSynced}
+                        onStop={handleStopStream}
+                      />
                     )}
 
                     <ChatErrorBanner
@@ -6195,7 +6591,7 @@ export default function App() {
 
             <form
               onSubmit={(e) => handleSendMessage(e)}
-              className="border-t theme-border theme-surface px-3.5 sm:px-6 py-3 sm:py-4"
+              className="shrink-0 border-t theme-border theme-surface px-3.5 sm:px-6 pt-3 sm:pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
             >
               <div className="mx-auto max-w-3xl space-y-2">
                 <div className="flex items-center gap-2">
@@ -6224,7 +6620,7 @@ export default function App() {
                     }}
                     maxLength={limits.maxMessageLength}
                     placeholder="Message Pryzmium…"
-                    className="flex-1 min-w-0 h-12 sm:h-11 rounded-xl border theme-border theme-elevated px-3.5 sm:px-4 text-base md:text-sm theme-text-primary placeholder:opacity-60 focus:outline-none"
+                    className="flex-1 min-w-0 h-11 rounded-lg border theme-border theme-elevated px-3.5 text-[15px] theme-text-primary placeholder:theme-text-muted focus:outline-none"
                   />
                   <button
                     type="button"
@@ -6232,40 +6628,36 @@ export default function App() {
                     aria-label={isDictating ? 'Stop voice dictation' : 'Start voice dictation'}
                     aria-pressed={isDictating}
                     title={isDictating ? 'Stop voice dictation' : 'Voice dictation'}
-                    className={`inline-flex h-12 sm:h-11 min-w-[48px] sm:min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isDictating
-                        ? 'theme-surface font-semibold'
-                        : 'theme-border theme-elevated theme-text-primary hover:opacity-85'
+                        ? 'theme-elevated'
+                        : 'theme-border theme-elevated theme-hover theme-text-secondary'
                     }`}
                     style={
                       isDictating
                         ? {
-                            borderColor: 'var(--status-destructive)',
-                            color: 'var(--status-destructive)'
+                            borderColor: 'var(--status-failed-text)',
+                            color: 'var(--status-failed-text)'
                           }
                         : undefined
                     }
                   >
                     {isDictating ? (
                       <>
-                        <MicOff className="h-4 w-4 shrink-0 animate-pulse" />
+                        <MicOff className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                         <span className="hidden sm:inline">Stop</span>
                       </>
                     ) : (
-                      <Mic
-                        className="h-4 w-4 shrink-0"
-                        style={{ color: 'var(--accent-primary)' }}
-                      />
+                      <Mic className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                     )}
                   </button>
                   {isRunningAgent ? (
                     <button
                       type="button"
                       onClick={handleStopStream}
-                      className="inline-flex h-12 sm:h-11 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
-                      style={{ backgroundColor: 'var(--status-destructive)' }}
+                      className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg theme-btn-danger px-4 text-xs font-medium whitespace-nowrap shrink-0"
                     >
-                      <Square className="h-3.5 w-3.5" />
+                      <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>Stop</span>
                     </button>
                   ) : (
@@ -6273,19 +6665,19 @@ export default function App() {
                       type="submit"
                       disabled={!promptInput.trim()}
                       title="Send prompt (Ctrl+Enter)"
-                      className="inline-flex h-12 sm:h-11 min-w-[48px] sm:min-w-0 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 sm:px-5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-40"
+                      className="inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-4 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40"
                     >
-                      <Send className="h-3.5 w-3.5" />
+                      <Send className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span className="hidden sm:inline">Send</span>
                     </button>
                   )}
                 </div>
 
                 {(isDictating || speechError) && (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border theme-border theme-elevated px-3.5 py-2 text-xs font-mono theme-text-primary">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border theme-border theme-elevated px-3 py-2 text-xs font-mono theme-text-primary">
                     {isDictating ? (
-                      <span className="theme-text-primary">
-                        Listening… Speak clearly to transcribe into the prompt.
+                      <span className="theme-text-secondary">
+                        Listening… Speak to transcribe into the prompt.
                       </span>
                     ) : (
                       <span style={{ color: 'var(--status-destructive)' }}>{speechError}</span>
@@ -6294,10 +6686,10 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSpeechError(null)}
-                        className="theme-text-secondary hover:opacity-80"
+                        className="theme-text-secondary hover:theme-text-primary"
                         aria-label="Dismiss voice dictation notice"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                       </button>
                     )}
                   </div>

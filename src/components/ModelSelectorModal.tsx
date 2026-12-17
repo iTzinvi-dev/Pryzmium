@@ -24,6 +24,8 @@ export function classifyModelPurpose(model: ModelInfo): ModelPurpose {
   const idLower = `${model.id} ${model.providerModelName} ${model.label}`.toLowerCase();
 
   if (
+    idLower.includes('orchestrator-auto') ||
+    idLower.includes('pryzm') ||
     idLower.includes('coder') ||
     idLower.includes('codestral') ||
     idLower.includes('devstral') ||
@@ -140,6 +142,22 @@ function getModelOperationalStatus(model: ModelInfo): 'active' | 'downtime' {
   return 'active';
 }
 
+function formatModelDisplayLabel(label: string): string {
+  return label
+    .replace(/\s*\(\s*(?:xkiro|free)\s*\)/gi, '')
+    .replace(/\s+via\s+xkiro\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function formatModelDescription(text: string): string {
+  return text
+    .replace(/\s*\(\s*(?:xkiro|free)\s*\)/gi, '')
+    .replace(/\s+via\s+xkiro\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function ModelSelectorModal({
   models,
   selectedModelId,
@@ -161,8 +179,8 @@ export function ModelSelectorModal({
   const filteredModels = normalizedQuery
     ? purposeFiltered.filter(
         (m) =>
-          m.label.toLowerCase().includes(normalizedQuery) ||
-          m.bestFor.toLowerCase().includes(normalizedQuery) ||
+          formatModelDisplayLabel(m.label).toLowerCase().includes(normalizedQuery) ||
+          formatModelDescription(m.bestFor).toLowerCase().includes(normalizedQuery) ||
           classifyModelPurpose(m).toLowerCase().includes(normalizedQuery)
       )
     : purposeFiltered;
@@ -177,40 +195,50 @@ export function ModelSelectorModal({
   const currentRemaining = currentModel
     ? (currentModel.remaining24h ?? currentModel.dailyLimit24h)
     : 0;
+  const currentLimit = currentModel?.dailyLimit24h ?? 0;
+  const currentModelDisplayName = currentModel
+    ? formatModelDisplayLabel(currentModel.label)
+    : 'Select model';
+  const usageTooltip = currentModel
+    ? `${currentModelDisplayName}: ${currentRemaining} of ${currentLimit} messages left today (resets 00:00 UTC)`
+    : 'Select an AI model';
 
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="group inline-flex min-h-[38px] sm:min-h-[34px] items-center gap-2 rounded-lg border theme-border theme-canvas hover:theme-surface px-3 py-1.5 text-xs theme-text-primary transition-colors whitespace-nowrap shrink-0 max-w-[68vw] sm:max-w-none overflow-hidden"
+        title={usageTooltip}
+        aria-label={usageTooltip}
+        className="group inline-flex h-9 items-center gap-2 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs theme-text-primary whitespace-nowrap shrink-0 max-w-[60vw] sm:max-w-none overflow-hidden"
       >
         <span
-          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+          className={`h-2 w-2 rounded-full shrink-0 ${
             isCurrentModelActive ? 'status-dot-active' : 'status-dot-downtime'
           }`}
-          aria-label={isCurrentModelActive ? 'Model active' : 'Model unavailable'}
+          aria-hidden="true"
         />
-        <span className="font-display font-medium tracking-tight truncate">
-          {currentModel ? currentModel.label : 'Select Model'}
-        </span>
+        <span className="font-medium truncate">{currentModelDisplayName}</span>
         {currentModel && (
-          <span className="hidden sm:inline font-mono text-[11px] theme-text-muted tabular-nums">
-            · {currentRemaining}/{currentModel.dailyLimit24h}
+          <span className="hidden sm:inline text-xs theme-text-muted tabular-nums">
+            · {currentRemaining}/{currentLimit} left
           </span>
         )}
-        <ChevronDown className="h-3.5 w-3.5 theme-text-muted shrink-0 transition-transform duration-150 group-hover:translate-y-0.5" />
+        <ChevronDown className="h-3.5 w-3.5 theme-text-muted shrink-0" strokeWidth={1.75} />
       </button>
 
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6"
-          style={{ backgroundColor: 'rgba(18, 19, 24, 0.5)', backdropFilter: 'blur(4px)' }}
+          style={{ backgroundColor: 'rgba(15, 15, 16, 0.64)', backdropFilter: 'blur(4px)' }}
           onClick={() => setOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Select model"
         >
           <section
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[85dvh] sm:max-h-[82dvh] flex flex-col rounded-t-2xl sm:rounded-2xl border theme-border theme-elevated shadow-xl overflow-hidden animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
+            className="w-full max-w-3xl max-h-[85dvh] sm:max-h-[82dvh] flex flex-col rounded-t-xl sm:rounded-xl border theme-border theme-popover overflow-hidden animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0"
           >
             <div className="sm:hidden pt-3 pb-1 theme-surface">
               <div
@@ -219,35 +247,35 @@ export function ModelSelectorModal({
               />
             </div>
 
-            <header className="flex items-center justify-between gap-4 border-b theme-border theme-surface px-5 sm:px-6 py-4">
-              <div className="flex items-baseline gap-3">
-                <h2 className="font-display text-base font-semibold tracking-tight theme-text-primary">
+            <header className="flex items-center justify-between gap-4 border-b theme-border theme-surface px-5 py-3.5">
+              <div className="flex items-baseline gap-3 min-w-0">
+                <h2 className="font-display text-base font-semibold theme-text-primary">
                   Models
                 </h2>
-                <span className="font-mono text-[11px] theme-text-muted tabular-nums">
-                  {activeCount}/{models.length} online · resets 00:00 UTC
+                <span className="text-xs theme-text-muted tabular-nums truncate">
+                  {activeCount} of {models.length} available · daily quota resets 00:00 UTC
                 </span>
               </div>
 
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary hover:theme-text-primary hover:theme-elevated transition-colors"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
                 aria-label="Close modal"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
             </header>
 
-            <nav className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b theme-border theme-surface px-5 sm:px-6 py-3">
+            <nav className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b theme-border theme-subtle px-5 py-2.5">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
                   onClick={() => setActivePurpose('all')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     activePurpose === 'all'
-                      ? 'theme-elevated theme-text-primary border theme-border'
-                      : 'theme-text-muted hover:theme-text-primary'
+                      ? 'theme-btn-primary'
+                      : 'theme-text-muted theme-hover'
                   }`}
                 >
                   All
@@ -257,10 +285,10 @@ export function ModelSelectorModal({
                     key={group.id}
                     type="button"
                     onClick={() => setActivePurpose(group.id)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                       activePurpose === group.id
-                        ? 'theme-elevated theme-text-primary border theme-border'
-                        : 'theme-text-muted hover:theme-text-primary'
+                        ? 'theme-btn-primary'
+                        : 'theme-text-muted theme-hover'
                     }`}
                   >
                     {group.title}
@@ -268,14 +296,18 @@ export function ModelSelectorModal({
                 ))}
               </div>
 
-              <div className="relative w-full sm:w-56">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 theme-text-muted" />
+              <div className="relative w-full sm:w-52">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 theme-text-muted"
+                  strokeWidth={1.75}
+                />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search models..."
-                  className="w-full rounded-lg border theme-border theme-canvas pl-8 pr-7 py-1.5 text-xs theme-text-primary placeholder:theme-text-muted focus:outline-none"
+                  placeholder="Search"
+                  aria-label="Search models"
+                  className="w-full h-8 rounded-lg border theme-border theme-elevated pl-8 pr-7 text-xs theme-text-primary placeholder:theme-text-muted focus:outline-none"
                 />
                 {searchQuery && (
                   <button
@@ -284,17 +316,17 @@ export function ModelSelectorModal({
                     className="absolute right-2 top-1/2 -translate-y-1/2 theme-text-muted hover:theme-text-primary"
                     aria-label="Clear search"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                 )}
               </div>
             </nav>
 
-            <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
+            <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
               {groupedSections.length === 0 ? (
                 <div className="py-12 text-center space-y-2">
                   <p className="text-xs theme-text-secondary">
-                    No models match the current filter.
+                    No models match your filter.
                   </p>
                   <button
                     type="button"
@@ -311,7 +343,7 @@ export function ModelSelectorModal({
                 groupedSections.map((section) => (
                   <section key={section.id} className="space-y-2.5">
                     <div className="flex items-center justify-between border-b theme-border pb-1.5">
-                      <h3 className="font-mono text-[11px] font-medium uppercase tracking-wider theme-text-muted">
+                      <h3 className="text-xs font-medium theme-text-secondary">
                         {section.title}
                       </h3>
                       <span className="font-mono text-[11px] theme-text-muted tabular-nums">
@@ -334,36 +366,45 @@ export function ModelSelectorModal({
                               onSelectModel(m.id);
                               setOpen(false);
                             }}
-                            className={`group flex flex-col justify-between gap-1.5 rounded-xl border px-4 py-3 text-left transition-colors ${
+                            className={`flex flex-col justify-between gap-1.5 rounded-lg border px-3.5 py-3 text-left transition-colors ${
                               isSelected
-                                ? 'theme-surface theme-border-strong'
-                                : 'theme-canvas theme-border hover:theme-surface'
-                            } ${!isActive ? 'opacity-60' : ''}`}
+                                ? 'theme-elevated'
+                                : 'theme-surface theme-border theme-hover'
+                            } ${!isActive ? 'opacity-55' : ''}`}
+                            style={
+                              isSelected
+                                ? { borderColor: 'var(--accent)' }
+                                : undefined
+                            }
                           >
                             <div className="flex items-center justify-between gap-2 w-full">
                               <div className="flex items-center gap-2 min-w-0">
                                 <span
-                                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                  className={`h-2 w-2 rounded-full shrink-0 ${
                                     isActive ? 'status-dot-active' : 'status-dot-downtime'
                                   }`}
+                                  title={isActive ? 'Running' : 'Offline'}
                                 />
-                                <span className="font-display text-[13px] font-semibold tracking-tight theme-text-primary truncate">
-                                  {m.label}
+                                <span className="text-[14px] font-semibold theme-text-primary truncate">
+                                  {formatModelDisplayLabel(m.label)}
                                 </span>
                               </div>
 
                               <div className="flex items-center gap-2 shrink-0">
                                 <span className="font-mono text-[11px] theme-text-muted tabular-nums">
-                                  {m.contextWindow} · {remaining}/{m.dailyLimit24h}
+                                  {m.contextWindow} · {remaining}/{m.dailyLimit24h} left
                                 </span>
                                 {isSelected && (
-                                  <Check className="h-3.5 w-3.5 shrink-0 theme-text-primary" />
+                                  <Check
+                                    className="h-3.5 w-3.5 shrink-0 theme-accent-text"
+                                    strokeWidth={2.25}
+                                  />
                                 )}
                               </div>
                             </div>
 
-                            <p className="text-xs theme-text-secondary line-clamp-1 pl-3.5">
-                              {m.bestFor}
+                            <p className="text-[13px] theme-text-muted line-clamp-1 pl-4">
+                              {formatModelDescription(m.bestFor)}
                             </p>
                           </button>
                         );

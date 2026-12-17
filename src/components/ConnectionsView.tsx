@@ -1,4 +1,6 @@
 import {
+  AlertCircle,
+  AlertTriangle,
   Calendar,
   CheckCircle2,
   CheckSquare,
@@ -10,6 +12,7 @@ import {
   Mail,
   MapPin,
   NotebookPen,
+  RefreshCw,
   Terminal
 } from 'lucide-react';
 import { useState } from 'react';
@@ -35,19 +38,26 @@ export function ConnectionsView({
 }: ConnectionsViewProps) {
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusFeedback, setStatusFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'google_oauth' | 'skills'>('all');
 
   const handleConnectClick = async () => {
     setConnecting(true);
-    setStatusMessage(null);
+    setStatusFeedback(null);
     try {
       await onConnectGoogleWorkspace();
-      setStatusMessage(
-        'Google Workspace integrations (Gmail, Calendar, Drive, Docs, Tasks) authorized.'
-      );
+      setStatusFeedback({
+        type: 'success',
+        message: 'Google Workspace integrations authorized and ready.'
+      });
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to connect Google Workspace.');
+      setStatusFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to connect Google Workspace.'
+      });
     } finally {
       setConnecting(false);
     }
@@ -55,14 +65,19 @@ export function ConnectionsView({
 
   const handleRevokeClick = async () => {
     setDisconnecting(true);
-    setStatusMessage(null);
+    setStatusFeedback(null);
     try {
       await onDisconnectAllGoogle();
-      setStatusMessage('Disconnected Google Workspace apps.');
+      setStatusFeedback({
+        type: 'success',
+        message: 'Disconnected Google Workspace apps.'
+      });
     } catch (err) {
-      setStatusMessage(
-        err instanceof Error ? err.message : 'Failed to disconnect Google Workspace.'
-      );
+      setStatusFeedback({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to disconnect Google Workspace.'
+      });
     } finally {
       setDisconnecting(false);
     }
@@ -82,7 +97,7 @@ export function ConnectionsView({
       id: 'gmail',
       title: 'Gmail',
       category: 'google_oauth',
-      subtitle: 'Search up to 20 message headers, read sanitized emails, create drafts, and send confirmed emails.',
+      subtitle: 'Search headers, read sanitized messages, create drafts, and send confirmed emails.',
       scopes: ['gmail.readonly', 'gmail.compose'],
       icon: Mail,
       requiresGoogleOAuth: true
@@ -91,7 +106,7 @@ export function ConnectionsView({
       id: 'calendar',
       title: 'Google Calendar',
       category: 'google_oauth',
-      subtitle: 'List upcoming primary calendar events and schedule confirmed meetings with attendees.',
+      subtitle: 'List upcoming primary calendar events and schedule confirmed meetings.',
       scopes: ['calendar.events'],
       icon: Calendar,
       requiresGoogleOAuth: true
@@ -109,7 +124,7 @@ export function ConnectionsView({
       id: 'docs',
       title: 'Google Docs',
       category: 'google_oauth',
-      subtitle: 'Read structural paragraph text from Google Docs and create new documents with confirmation.',
+      subtitle: 'Read paragraph text from Google Docs and create documents with approval.',
       scopes: ['documents'],
       icon: FileText,
       requiresGoogleOAuth: true
@@ -118,7 +133,7 @@ export function ConnectionsView({
       id: 'tasks',
       title: 'Google Tasks',
       category: 'google_oauth',
-      subtitle: 'Inspect to-do items and create new tasks with due dates on your primary Google Tasks list.',
+      subtitle: 'Inspect to-do lists and create tasks with due dates in Google Tasks.',
       scopes: ['tasks'],
       icon: CheckSquare,
       requiresGoogleOAuth: true
@@ -127,34 +142,34 @@ export function ConnectionsView({
       id: 'notes',
       title: 'Workspace Notes',
       category: 'skills',
-      subtitle: 'Create, list, filter by tag, and manage persistent notes in your private agent vault.',
+      subtitle: 'Create, search by tag, and manage private notes in your workspace vault.',
       scopes: ['vault.notes'],
       icon: NotebookPen,
       requiresGoogleOAuth: false
     },
     {
       id: 'maps',
-      title: 'Google Maps Skill',
+      title: 'Google Maps',
       category: 'skills',
-      subtitle: 'Search real-world places, addresses, local businesses, and reviews with verified Maps links.',
+      subtitle: 'Find places, addresses, and local businesses with verified Maps links.',
       scopes: ['maps.grounding'],
       icon: MapPin,
       requiresGoogleOAuth: false
     },
     {
       id: 'search',
-      title: 'Google Search Skill',
+      title: 'Google Search',
       category: 'skills',
-      subtitle: 'Live web search grounding returning up-to-date facts and verified source citation links.',
+      subtitle: 'Retrieve live web results with source citation links.',
       scopes: ['search.grounding'],
       icon: Globe,
       requiresGoogleOAuth: false
     },
     {
       id: 'system',
-      title: 'System Runtime Utilities',
+      title: 'Runtime Utilities',
       category: 'skills',
-      subtitle: 'IANA timezone clock inspection and HTTPS-only sanitized webpage summary fetcher.',
+      subtitle: 'Timezone clock checks and HTTPS-only webpage summary fetching.',
       scopes: ['runtime.core'],
       icon: Terminal,
       requiresGoogleOAuth: false,
@@ -162,73 +177,113 @@ export function ConnectionsView({
     }
   ];
 
+  const activeCount = connectorDefinitions.filter((c) =>
+    c.alwaysOn
+      ? true
+      : c.requiresGoogleOAuth
+        ? hasGoogleToken && connectedProviders.includes(c.id)
+        : connectedProviders.includes(c.id)
+  ).length;
+  const needsAccessCount = connectorDefinitions.filter(
+    (c) => c.requiresGoogleOAuth && !hasGoogleToken
+  ).length;
+
   const visibleConnectors = connectorDefinitions.filter((c) =>
     categoryFilter === 'all' ? true : c.category === categoryFilter
   );
 
   return (
-    <div className="mx-auto max-w-6xl p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-4 sm:gap-6 border-b theme-border pb-5 sm:pb-6">
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 md:px-8 py-6 sm:py-8 space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b theme-border pb-6">
         <div className="space-y-1.5">
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold theme-text-primary">
-            Connectors &amp; Agent Skills
+          <h1 className="font-display text-2xl font-semibold tracking-[-0.02em] theme-text-primary">
+            Connectors
           </h1>
-          <p className="text-xs sm:text-sm theme-text-secondary max-w-2xl leading-relaxed">
-            Manage Google Workspace OAuth integrations (Gmail, Calendar, Drive, Docs, Tasks) and built-in skills (Notes, Google Maps, Google Search). Only active connectors attach their tools to the agent loop.
+          <p className="text-sm theme-text-muted max-w-xl leading-relaxed">
+            Inspect which tools are connected, missing permissions, or inactive. Reconnect Google Workspace with one click.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
           {hasGoogleToken && (
             <button
               type="button"
               disabled={disconnecting}
               onClick={handleRevokeClick}
-              className="inline-flex h-12 sm:h-10 flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl border theme-border theme-surface px-4 text-xs font-medium theme-text-primary hover:opacity-80 transition-opacity whitespace-nowrap shrink-0"
+              className="inline-flex h-10 sm:h-9 flex-1 sm:flex-initial items-center justify-center gap-2 rounded-lg border theme-border theme-surface theme-hover px-3.5 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
             >
-              <Link2Off className="h-3.5 w-3.5" style={{ color: 'var(--status-destructive)' }} />
-              {disconnecting ? 'Revoking…' : 'Disconnect Google OAuth'}
+              <Link2Off
+                className="h-3.5 w-3.5 status-text-downtime"
+                strokeWidth={1.75}
+              />
+              <span>{disconnecting ? 'Disconnecting…' : 'Disconnect Google'}</span>
             </button>
           )}
           <button
             type="button"
             disabled={connecting}
             onClick={handleConnectClick}
-            className="inline-flex h-12 sm:h-10 flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl theme-btn-primary px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-10 sm:h-9 flex-1 sm:flex-initial items-center justify-center gap-2 rounded-lg theme-btn-primary px-4 text-xs font-medium whitespace-nowrap shrink-0"
           >
-            <Link2 className="h-3.5 w-3.5" />
-            {connecting
-              ? 'Authorizing…'
-              : hasGoogleToken
-                ? 'Refresh Google OAuth'
-                : 'Connect Google Workspace'}
+            {hasGoogleToken ? (
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+            ) : (
+              <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            )}
+            <span>
+              {connecting
+                ? 'Authorizing…'
+                : hasGoogleToken
+                  ? 'Reconnect Google'
+                  : 'Connect Google Workspace'}
+            </span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {statusMessage && (
-        <div className="rounded-xl border theme-border theme-surface px-4 py-3 text-xs theme-text-primary">
-          {statusMessage}
+      {statusFeedback && (
+        <div
+          role={statusFeedback.type === 'error' ? 'alert' : 'status'}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border theme-border theme-surface px-4 py-3 text-sm"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {statusFeedback.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0 status-text-downtime" strokeWidth={1.75} />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 status-text-active" strokeWidth={1.75} />
+            )}
+            <span className="theme-text-primary">{statusFeedback.message}</span>
+          </div>
+          {statusFeedback.type === 'error' && (
+            <button
+              type="button"
+              onClick={handleConnectClick}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Retry</span>
+            </button>
+          )}
         </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar snap-x rounded-xl border theme-border theme-surface p-1 max-w-full">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border theme-border theme-subtle p-1 max-w-full">
           {(
             [
-              { id: 'all', label: 'All Connectors (9)' },
-              { id: 'google_oauth', label: 'Google Workspace OAuth (5)' },
-              { id: 'skills', label: 'Built-in Skills & Notes (4)' }
+              { id: 'all', label: 'All (9)' },
+              { id: 'google_oauth', label: 'Google Workspace (5)' },
+              { id: 'skills', label: 'Built-in (4)' }
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setCategoryFilter(tab.id)}
-              className={`snap-start min-h-[40px] sm:min-h-0 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 categoryFilter === tab.id
-                  ? 'theme-elevated theme-text-primary shadow-xs font-semibold'
-                  : 'theme-text-secondary hover:opacity-80'
+                  ? 'theme-btn-primary'
+                  : 'theme-text-secondary theme-hover'
               }`}
             >
               {tab.label}
@@ -236,14 +291,24 @@ export function ConnectionsView({
           ))}
         </div>
 
-        <p className="text-xs font-mono theme-text-muted tabular-nums">
-          Active in Agent Loop: {connectedProviders.length} / {connectorDefinitions.length}
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+          <span className="inline-flex items-center gap-1.5 rounded-full status-pill-success px-2.5 py-0.5 font-medium">
+            <span className="h-2 w-2 rounded-full status-dot-active" aria-hidden="true" />
+            <span>{activeCount} connected</span>
+          </span>
+          {needsAccessCount > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full status-pill-waiting px-2.5 py-0.5 font-medium">
+              <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              <span>{needsAccessCount} need permissions</span>
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {visibleConnectors.map((conn) => {
           const Icon = conn.icon;
+          const isMissingOAuth = conn.requiresGoogleOAuth && !hasGoogleToken;
           const isEnabled =
             conn.alwaysOn ||
             (conn.requiresGoogleOAuth
@@ -254,86 +319,98 @@ export function ConnectionsView({
           return (
             <article
               key={conn.id}
-              className="rounded-xl border theme-border theme-elevated p-4 sm:p-5 flex flex-col justify-between gap-4 sm:gap-5"
+              className="rounded-xl border theme-border theme-surface p-5 flex flex-col justify-between gap-4"
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg border theme-border theme-surface">
-                      <Icon className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                    </div>
-                    <div>
-                      <h2 className="font-display text-sm font-semibold theme-text-primary">
-                        {conn.title}
-                      </h2>
-                      <p className="text-[11px] font-mono theme-text-muted">
-                        {isEnabled ? 'Active · Tools Attached' : 'Inactive · Tools Omitted'}
-                      </p>
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Icon
+                      className="h-4 w-4 mt-1 shrink-0 theme-text-secondary"
+                      strokeWidth={1.75}
+                    />
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <h2 className="font-display text-[15px] font-semibold theme-text-primary truncate">
+                          {conn.title}
+                        </h2>
+                        <span
+                          className={`h-2 w-2 rounded-full shrink-0 ${
+                            isEnabled ? 'status-dot-active' : 'status-dot-downtime'
+                          }`}
+                          title={isEnabled ? 'Running' : 'Not running'}
+                          aria-label={isEnabled ? 'Running' : 'Not running'}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isEnabled ? (
+                          <span className="inline-flex items-center gap-1 rounded-full status-pill-success px-2 py-0.5 text-[11px] font-medium">
+                            <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            <span>{conn.alwaysOn ? 'Built-in' : 'Connected'}</span>
+                          </span>
+                        ) : isMissingOAuth ? (
+                          <span className="inline-flex items-center gap-1 rounded-full status-pill-waiting px-2 py-0.5 text-[11px] font-medium">
+                            <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            <span>Needs access</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full status-pill-neutral px-2 py-0.5 text-[11px] font-medium">
+                            Paused
+                          </span>
+                        )}
+                        <span className="text-[11px] font-mono theme-text-muted tabular-nums">
+                          {connectorTools.length}{' '}
+                          {connectorTools.length === 1 ? 'tool' : 'tools'}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  {!conn.alwaysOn ? (
+                  {!conn.alwaysOn && (
                     <button
                       type="button"
                       onClick={() => {
-                        if (conn.requiresGoogleOAuth && !hasGoogleToken) {
-                          handleConnectClick();
+                        if (isMissingOAuth) {
+                          void handleConnectClick();
                         } else {
                           onToggleConnector(conn.id, !isEnabled);
                         }
                       }}
-                      className={`min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      className={`h-8 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                         isEnabled
-                          ? 'border theme-border theme-surface theme-text-primary hover:opacity-80'
+                          ? 'border theme-border theme-elevated theme-text-primary theme-hover'
                           : 'theme-btn-primary'
                       }`}
                     >
-                      {conn.requiresGoogleOAuth && !hasGoogleToken
-                        ? 'Connect OAuth'
-                        : isEnabled
-                          ? 'Disable'
-                          : 'Enable'}
+                      {isMissingOAuth ? 'Reconnect' : isEnabled ? 'Pause' : 'Enable'}
                     </button>
-                  ) : (
-                    <span
-                      className="inline-flex items-center gap-1 text-xs font-mono whitespace-nowrap shrink-0"
-                      style={{ color: 'var(--status-read)' }}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Core
-                    </span>
                   )}
                 </div>
 
-                <p className="text-xs theme-text-secondary leading-relaxed">{conn.subtitle}</p>
-
-                <div className="pt-2 border-t theme-border">
-                  <p className="text-[11px] font-mono theme-text-muted">
-                    Scope: {conn.scopes.join(' · ')}
-                  </p>
-                </div>
+                <p className="text-[13.5px] theme-text-muted leading-relaxed">{conn.subtitle}</p>
               </div>
 
-              <div className="space-y-1.5 pt-3 border-t theme-border">
-                <p className="text-[11px] font-medium theme-text-muted">Registered Tools</p>
-                <ul className="space-y-1">
+              <div className="space-y-2 pt-3 border-t theme-border">
+                <div className="flex items-center justify-between text-[11px] font-mono theme-text-muted">
+                  <span>Scopes</span>
+                  <span className="truncate max-w-[65%]">{conn.scopes.join(', ')}</span>
+                </div>
+                <ul className="space-y-1.5">
                   {connectorTools.map((t) => (
                     <li
                       key={t.name}
-                      className="flex items-center justify-between text-xs font-mono theme-text-primary"
+                      className="flex items-center justify-between gap-2 text-xs font-mono theme-text-primary"
                     >
-                      <span>{t.name}</span>
+                      <span className="truncate">{t.name}</span>
                       <span
-                        style={{
-                          color:
-                            t.risk === 'read'
-                              ? 'var(--status-read)'
-                              : t.risk === 'write'
-                                ? 'var(--status-write)'
-                                : 'var(--status-destructive)'
-                        }}
+                        className={`shrink-0 rounded-full px-2 py-0.5 font-sans text-[11px] font-medium ${
+                          t.risk === 'read'
+                            ? 'status-pill-success'
+                            : t.risk === 'write'
+                              ? 'status-pill-waiting'
+                              : 'status-pill-failed'
+                        }`}
                       >
-                        {t.risk}
+                        {t.risk === 'read' ? 'Read' : t.risk === 'write' ? 'Write' : 'Destructive'}
                       </span>
                     </li>
                   ))}

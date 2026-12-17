@@ -364,3 +364,55 @@ test('enforces CSRF Origin/Referer validation and binds server session tokens to
   assert.equal(validSameOriginRequest.uid, 'usr_bound_01');
 });
 
+test('authorizes configured APP_URL and AI Studio proxy origins when reverse proxy forwards Host: localhost:3000', async () => {
+  process.env.TOKEN_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
+  const prevAppUrl = process.env.APP_URL;
+  process.env.APP_URL = 'https://ais-dev-nsto32mkvjcqoiezkyx4qe-957588401103.asia-southeast1.run.app';
+
+  try {
+    const proxiedPost = verifyRequestOriginAndContext({
+      method: 'POST',
+      hostHeader: 'localhost:3000',
+      originHeader: 'https://ais-dev-nsto32mkvjcqoiezkyx4qe-957588401103.asia-southeast1.run.app',
+      refererHeader: 'https://ais-dev-nsto32mkvjcqoiezkyx4qe-957588401103.asia-southeast1.run.app/',
+      secFetchSiteHeader: 'same-origin'
+    });
+    assert.equal(proxiedPost.allowed, true);
+
+    const evilProxiedPost = verifyRequestOriginAndContext({
+      method: 'POST',
+      hostHeader: 'localhost:3000',
+      originHeader: 'https://evil-attacker.example',
+      secFetchSiteHeader: 'cross-site'
+    });
+    assert.equal(evilProxiedPost.allowed, false);
+
+    const loopbackIssuedToken = createServerSessionToken({
+      uid: 'usr_proxy_01',
+      email: 'proxy@example.com',
+      displayName: 'Proxy User',
+      originHost: 'localhost:3000',
+      userAgent: 'Mozilla/5.0'
+    });
+
+    const verifiedOnAppUrlHost = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: loopbackIssuedToken,
+      expectedUid: 'usr_proxy_01',
+      requestContext: {
+        method: 'POST',
+        hostHeader: 'ais-dev-nsto32mkvjcqoiezkyx4qe-957588401103.asia-southeast1.run.app',
+        originHeader: 'https://ais-dev-nsto32mkvjcqoiezkyx4qe-957588401103.asia-southeast1.run.app',
+        userAgentHeader: 'Mozilla/5.0'
+      }
+    });
+    assert.equal(verifiedOnAppUrlHost.valid, true);
+  } finally {
+    if (prevAppUrl === undefined) {
+      delete process.env.APP_URL;
+    } else {
+      process.env.APP_URL = prevAppUrl;
+    }
+  }
+});
+
+

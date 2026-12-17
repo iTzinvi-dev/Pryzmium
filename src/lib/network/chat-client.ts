@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ChatErrorState } from '../../components/ChatErrorBanner.tsx';
+import type { AgentActivityStep } from '../../types/agent.ts';
 
 export const ALLOWED_CONNECTOR_IDS = [
   'gmail',
@@ -46,7 +47,13 @@ export const ChatRequestPayloadSchema = z.object({
   connectedProviders: z
     .array(z.enum(ALLOWED_CONNECTOR_IDS))
     .min(1, 'At least one workspace or system connector must be enabled.')
-    .max(16, 'Too many connected providers specified.')
+    .max(16, 'Too many connected providers specified.'),
+  chatId: z.string().trim().min(1).max(128).optional(),
+  runId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{6,80}$/)
+    .optional()
 });
 
 export type ValidatedChatRequestPayload = z.infer<typeof ChatRequestPayloadSchema>;
@@ -242,6 +249,204 @@ export async function fetchChatWithTimeout(params: {
       response,
       rawBody,
       elapsedMs
+    };
+  } catch (err) {
+    const elapsedMs = Date.now() - startedAt;
+    throw classifyNetworkFailure(err, timedOut, userAborted, endpoint, elapsedMs);
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    userSignal.removeEventListener('abort', onUserAbort);
+  }
+}
+
+export interface ChatStreamResult {
+  ok: boolean;
+  status: number;
+  data: Record<string, any>;
+  headers: Headers;
+  elapsedMs: number;
+}
+
+export async function streamChatWithActivity(params: {
+  endpoint?: string;
+  headers: Record<string, string>;
+  payload: ValidatedChatRequestPayload;
+  userSignal: AbortSignal;
+  timeoutMs?: number;
+  onRunStarted?: (meta: { runId: string; startedAtMs: number; requestedModelId: string }) => void;
+  onActivityStep?: (step: AgentActivityStep, runId: string) => void;
+}): Promise<ChatStreamResult> {
+  const {
+    endpoint = '/api/chat/stream',
+    headers,
+    payload,
+    userSignal,
+    timeoutMs = CHAT_REQUEST_TIMEOUT_MS,
+    onRunStarted,
+    onActivityStep
+  } = params;
+  const startedAt = Date.now();
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw classifyNetworkFailure(
+      new TypeError('Failed to fetch: browser is offline'),
+      false,
+      false,
+      endpoint,
+      0
+    );
+  }
+
+  const requestController = new AbortController();
+  let timedOut = false;
+  let userAborted = userSignal.aborted;
+
+  const onUserAbort = () => {
+    userAborted = true;
+    requestController.abort(new DOMException('Request aborted by user', 'AbortError'));
+  };
+
+  if (userSignal.aborted) {
+    onUserAbort();
+  } else {
+    userSignal.addEventListener('abort', onUserAbort, { once: true });
+  }
+
+  const timeoutId = globalThis.setTimeout(() => {
+    timedOut = true;
+    requestController.abort(
+      new DOMException(`Connection to ${endpoint} timed out after ${timeoutMs}ms`, 'TimeoutError')
+    );
+  }, timeoutMs);
+
+  const combinedSignal =
+    typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal && 'any' in AbortSignal
+      ? AbortSignal.any([requestController.signal, AbortSignal.timeout(timeoutMs)])
+      : requestController.signal;
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        ...headers,
+        Accept: 'text/event-stream, application/json'
+      },
+      signal: combinedSignal,
+      body: JSON.stringify(payload)
+    });
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (!response.ok || !contentType.includes('text/event-stream') || !response.body) {
+      const rawBody = await response.text();
+      let parsed: Record<string, any> = {};
+      try {
+        parsed = rawBody ? (JSON.parse(rawBody) as Record<string, any>) : {};
+      } catch {
+        parsed = {};
+      }
+      return {
+        ok: response.ok,
+        status: response.status,
+        data: parsed,
+        headers: response.headers,
+        elapsedMs: Date.now() - startedAt
+      };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const streamState: {
+      finalResult: Record<string, any> | null;
+      streamErrorPayload: Record<string, any> | null;
+    } = {
+      finalResult: null,
+      streamErrorPayload: null
+    };
+
+    const processEventBlock = (block: string) => {
+      const trimmed = block.trim();
+      if (!trimmed || trimmed.startsWith(':')) return;
+
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of trimmed.split('\n')) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return;
+
+      let parsed: Record<string, any>;
+      try {
+        parsed = JSON.parse(dataLines.join('\n')) as Record<string, any>;
+      } catch {
+        return;
+      }
+
+      if (eventName === 'run_started' && typeof parsed.runId === 'string') {
+        onRunStarted?.({
+          runId: parsed.runId,
+          startedAtMs: Number(parsed.startedAtMs || Date.now()),
+          requestedModelId: String(parsed.requestedModelId || payload.modelId)
+        });
+      } else if (eventName === 'activity' && parsed.step) {
+        onActivityStep?.(parsed.step as AgentActivityStep, String(parsed.runId || ''));
+      } else if (eventName === 'result') {
+        streamState.finalResult = parsed;
+      } else if (eventName === 'error') {
+        streamState.streamErrorPayload = parsed;
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        processEventBlock(block);
+      }
+    }
+    if (buffer.trim()) {
+      processEventBlock(buffer);
+    }
+
+    if (streamState.streamErrorPayload) {
+      const errStatus = Number(streamState.streamErrorPayload.statusCode || 502);
+      return {
+        ok: false,
+        status: Number.isFinite(errStatus) ? errStatus : 502,
+        data: streamState.streamErrorPayload,
+        headers: response.headers,
+        elapsedMs: Date.now() - startedAt
+      };
+    }
+
+    if (streamState.finalResult) {
+      return {
+        ok: true,
+        status: 200,
+        data: streamState.finalResult,
+        headers: response.headers,
+        elapsedMs: Date.now() - startedAt
+      };
+    }
+
+    return {
+      ok: false,
+      status: 502,
+      data: {
+        title: 'Incomplete Stream Response (502)',
+        error: 'The live activity stream ended before returning a final response.',
+        hint: 'Retry your prompt or switch models in the Model Selector.'
+      },
+      headers: response.headers,
+      elapsedMs: Date.now() - startedAt
     };
   } catch (err) {
     const elapsedMs = Date.now() - startedAt;

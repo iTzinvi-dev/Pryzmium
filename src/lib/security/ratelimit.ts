@@ -369,15 +369,18 @@ export function checkAndConsumeRateLimit(
   const now = Date.now();
   const rec = getOrInitRecord(uid);
   const modelEntry = getAllowlistedModel(modelId);
+  const isAuto = Boolean(modelEntry.isAutoOrchestrator);
   const provider = modelEntry.provider;
   const providerCap24h = PROVIDER_DAILY_LIMITS_24H[provider] ?? modelEntry.dailyLimit24h;
-  const modelCap24h = providerCap24h;
+  const modelCap24h = isAuto ? RATE_LIMIT_CONFIG.maxRequestsPerDay : providerCap24h;
 
   rec.minuteTimestamps = rec.minuteTimestamps.filter((ts) => now - ts < 60_000);
 
   const currentProviderUsed = rec.providerDailyCounts[provider] || 0;
   const currentModelUsed = rec.modelDailyCounts[modelEntry.id] || 0;
-  const effectiveUsed = Math.max(currentProviderUsed, currentModelUsed);
+  const effectiveUsed = isAuto
+    ? rec.dailyRequestCount
+    : Math.max(currentProviderUsed, currentModelUsed);
 
   if (rec.minuteTimestamps.length >= RATE_LIMIT_CONFIG.maxRequestsPerMinute) {
     const oldest = rec.minuteTimestamps[0] || now;
@@ -397,7 +400,7 @@ export function checkAndConsumeRateLimit(
     };
   }
 
-  if (currentProviderUsed >= providerCap24h || currentModelUsed >= modelCap24h) {
+  if (!isAuto && (currentProviderUsed >= providerCap24h || currentModelUsed >= modelCap24h)) {
     const providerLabel = PROVIDER_DISPLAY_LABELS[provider] || provider;
     return {
       allowed: false,
@@ -459,11 +462,13 @@ export function checkAndConsumeRateLimit(
   rec.dailyRequestCount += 1;
   rec.dailyTokensUsed += estimatedTokens;
   rec.modelDailyCounts[modelEntry.id] = currentModelUsed + 1;
-  rec.providerDailyCounts[provider] = currentProviderUsed + 1;
+  if (!isAuto) {
+    rec.providerDailyCounts[provider] = currentProviderUsed + 1;
+  }
   normalizeUserRecordTotals(rec);
   persistQuotaStore();
 
-  const updatedProviderUsed = rec.providerDailyCounts[provider];
+  const updatedUsed = isAuto ? rec.dailyRequestCount : rec.providerDailyCounts[provider];
 
   return {
     allowed: true,
@@ -472,7 +477,7 @@ export function checkAndConsumeRateLimit(
       RATE_LIMIT_CONFIG.maxRequestsPerMinute - rec.minuteTimestamps.length
     ),
     remainingDay: Math.max(0, RATE_LIMIT_CONFIG.maxRequestsPerDay - rec.dailyRequestCount),
-    remainingModel24h: Math.max(0, modelCap24h - updatedProviderUsed),
+    remainingModel24h: Math.max(0, modelCap24h - updatedUsed),
     modelLimit24h: modelCap24h,
     requestsToday: rec.dailyRequestCount,
     tokensToday: rec.dailyTokensUsed,

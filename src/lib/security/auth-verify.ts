@@ -203,32 +203,76 @@ function extractHostFromUrlHeader(rawUrl: string | undefined): string | null {
   }
 }
 
+function isLoopbackHost(host: string): boolean {
+  if (!host) return false;
+  const hostname = host.replace(/:\d+$/, '').toLowerCase();
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
+}
+
+function addHostOrOriginEntry(target: Set<string>, rawEntry: string | undefined): void {
+  if (!rawEntry || typeof rawEntry !== 'string') return;
+  const trimmed = rawEntry.trim();
+  if (!trimmed) return;
+  const parsedHost = extractHostFromUrlHeader(trimmed);
+  if (parsedHost && parsedHost !== 'null') {
+    target.add(parsedHost);
+    return;
+  }
+  const normalized = normalizeHostHeader(trimmed);
+  if (normalized) {
+    target.add(normalized);
+  }
+}
+
+function getConfiguredDeploymentHosts(): Set<string> {
+  const hosts = new Set<string>();
+  addHostOrOriginEntry(hosts, process.env.APP_URL);
+  addHostOrOriginEntry(hosts, process.env.SHARED_APP_URL);
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '').trim();
+  if (envOrigins) {
+    for (const item of envOrigins.split(',')) {
+      addHostOrOriginEntry(hosts, item);
+    }
+  }
+  for (const item of DEFAULT_ALLOWED_ORIGINS) {
+    addHostOrOriginEntry(hosts, item);
+  }
+  return hosts;
+}
+
+function isSameDeploymentHostPair(hostA: string, hostB: string): boolean {
+  if (!hostA || !hostB) return false;
+  if (hostA === hostB) return true;
+  if (isLoopbackHost(hostA) && isLoopbackHost(hostB)) return true;
+  const deploymentHosts = getConfiguredDeploymentHosts();
+  if (isLoopbackHost(hostA) && deploymentHosts.has(hostB)) return true;
+  if (isLoopbackHost(hostB) && deploymentHosts.has(hostA)) return true;
+  return false;
+}
+
 function getAllowedHostsSet(hostHeader: string | undefined): Set<string> {
   const allowed = new Set<string>();
   const primaryHost = normalizeHostHeader(hostHeader);
   if (primaryHost) {
     allowed.add(primaryHost);
   }
-  const envOrigins = (process.env.ALLOWED_ORIGINS || '').trim();
-  const rawList = envOrigins
-    ? envOrigins.split(',')
-    : primaryHost
-      ? []
-      : [...DEFAULT_ALLOWED_ORIGINS];
 
-  for (const item of rawList) {
-    const trimmed = item.trim();
-    if (!trimmed) continue;
-    const parsedHost = extractHostFromUrlHeader(trimmed);
-    if (parsedHost && parsedHost !== 'null') {
-      allowed.add(parsedHost);
-    } else {
-      const normalized = normalizeHostHeader(trimmed);
-      if (normalized) {
-        allowed.add(normalized);
-      }
+  addHostOrOriginEntry(allowed, process.env.APP_URL);
+  addHostOrOriginEntry(allowed, process.env.SHARED_APP_URL);
+
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '').trim();
+  if (envOrigins) {
+    for (const item of envOrigins.split(',')) {
+      addHostOrOriginEntry(allowed, item);
     }
   }
+
+  if (!primaryHost || isLoopbackHost(primaryHost)) {
+    for (const item of DEFAULT_ALLOWED_ORIGINS) {
+      addHostOrOriginEntry(allowed, item);
+    }
+  }
+
   return allowed;
 }
 
@@ -567,7 +611,7 @@ function verifyServerSessionToken(
 
   if (payload.originHost && requestContext?.hostHeader) {
     const currentHost = normalizeHostHeader(requestContext.hostHeader);
-    if (currentHost && currentHost !== payload.originHost) {
+    if (currentHost && !isSameDeploymentHostPair(payload.originHost, currentHost)) {
       return {
         valid: false,
         reason: 'Server session token host binding does not match request host.'

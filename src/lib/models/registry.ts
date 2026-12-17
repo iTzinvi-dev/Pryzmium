@@ -1,13 +1,29 @@
 import dns from 'node:dns';
 import net from 'node:net';
-import { FunctionDeclaration, GoogleGenAI, Type } from '@google/genai';
+import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { compressConversationContext } from '../../server/orchestrator/contextCompressor.ts';
+import {
+  clearRouteCooldown,
+  getConfiguredProvidersList,
+  getOpenAICompatibleGatewayConfig,
+  isProviderConfiguredOnServer,
+  isRouteCoolingDown,
+  LEGACY_SPECIALIST_ALIASES,
+  markRouteCooldown,
+  resolveGeminiApiModelName,
+  resolveSpecialistRoutesForDomain,
+  SpecialistRoute
+} from '../../server/orchestrator/modelRegistry.ts';
+import type { OrchestrationDecision } from '../../server/orchestrator/nonLlmRouter.ts';
+import type { AgentActivityStep, ModelProvider } from '../../types/agent.ts';
+
+export type { ModelProvider };
 
 dns.setDefaultResultOrder('ipv4first');
 if (typeof net.setDefaultAutoSelectFamily === 'function') {
   net.setDefaultAutoSelectFamily(false);
 }
 
-export type ModelProvider = 'openrouter' | 'groq' | 'xkiro' | 'gemini';
 export type CostTier = 'free' | 'low' | 'standard' | 'premium';
 
 export interface ModelRegistryEntry {
@@ -21,62 +37,87 @@ export interface ModelRegistryEntry {
   bestFor: string;
   dailyLimit24h: number;
   description: string;
+  isAutoOrchestrator?: boolean;
 }
 
-export const DEFAULT_MODEL_ID = 'gemini-3.8-flash';
+export const DEFAULT_MODEL_ID = 'pryzmium/orchestrator-auto';
+export const HIDDEN_MODEL_ID = 'pryzmium/hidden';
+
+const liveDiscoveredModelsById = new Map<string, ModelRegistryEntry>();
+
+export function registerLiveDiscoveredModels(entries: ModelRegistryEntry[]): void {
+  liveDiscoveredModelsById.clear();
+  for (const item of entries) {
+    if (!item?.id) continue;
+    liveDiscoveredModelsById.set(item.id.toLowerCase(), item);
+  }
+}
 
 export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   {
-    id: 'gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash (Free)',
+    id: 'pryzmium/orchestrator-auto',
+    label: 'Pryzm 1',
     provider: 'gemini',
-    providerModelName: 'gemini-3.8-flash',
+    providerModelName: 'pryzmium/orchestrator-auto',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Default Free Gemini API model for coding, reasoning, live search & Workspace tools',
+    bestFor: 'Coding, UI design, deep reasoning, live research & Workspace tools',
+    dailyLimit24h: 53,
+    description: 'Flagship Pryzmium adaptive intelligence for coding, design, deep research, writing, and Workspace automation',
+    isAutoOrchestrator: true
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    provider: 'gemini',
+    providerModelName: 'gemini-4-hydrogen',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Default Gemini API model for coding, reasoning, live search & Workspace tools',
     dailyLimit24h: 12,
-    description: 'Default Free Gemini API model for coding, reasoning, live search & Workspace tools'
+    description: 'Default Gemini API model for coding, reasoning, live search & Workspace tools'
   },
   {
     id: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash Lite (Free)',
+    label: 'Gemini 3.1 Flash Lite',
     provider: 'gemini',
     providerModelName: 'gemini-3.1-flash-lite',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Ultra-low latency Free Gemini API model for instant chat & rapid tool execution',
+    bestFor: 'Ultra-low latency Gemini API model for instant chat & rapid tool execution',
     dailyLimit24h: 12,
-    description: 'Ultra-low latency Free Gemini API model for instant chat & rapid tool execution'
+    description: 'Ultra-low latency Gemini API model for instant chat & rapid tool execution'
   },
   {
     id: 'gemini-flash-latest',
-    label: 'Gemini Flash Latest (Free)',
+    label: 'Gemini Flash Latest',
     provider: 'gemini',
     providerModelName: 'gemini-flash-latest',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Latest Free Gemini Flash alias for multimodal analysis & long-context tasks',
+    bestFor: 'Latest Gemini Flash alias for multimodal analysis & long-context tasks',
     dailyLimit24h: 12,
-    description: 'Latest Free Gemini Flash alias for multimodal analysis & long-context tasks'
+    description: 'Latest Gemini Flash alias for multimodal analysis & long-context tasks'
   },
   {
     id: 'openrouter/free',
-    label: 'Auto Router (Free)',
+    label: 'Auto Router',
     provider: 'openrouter',
     providerModelName: 'openrouter/free',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: 'Dynamic free-tier routing across top available foundation models',
+    bestFor: 'Dynamic routing across top available foundation models',
     dailyLimit24h: 25,
-    description: 'Dynamic free-tier routing across top available foundation models'
+    description: 'Dynamic routing across top available foundation models'
   },
   {
     id: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
-    label: 'Nemotron 3 Ultra 550B (Free)',
+    label: 'Nemotron 3 Ultra 550B',
     provider: 'openrouter',
     providerModelName: 'nvidia/nemotron-3-ultra-550b-a55b:free',
     supportsTools: true,
@@ -87,20 +128,32 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     description: 'Flagship 550B MoE reasoning, math & complex problem solving'
   },
   {
-    id: 'openrouter/poolside/laguna-s-2.1:free',
-    label: 'Poolside Laguna S 2.1 (Free)',
+    id: 'openrouter/google/gemma-4-31b-it:free',
+    label: 'Google Gemma 4 31B',
     provider: 'openrouter',
-    providerModelName: 'poolside/laguna-s-2.1:free',
+    providerModelName: 'google/gemma-4-31b-it:free',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: '2026 Frontier code synthesis, full-stack architecture & deep debugging',
+    bestFor: '2026 Frontier code synthesis, full-stack architecture & deep reasoning',
     dailyLimit24h: 25,
-    description: '2026 Frontier code synthesis, full-stack architecture & deep debugging'
+    description: '2026 Frontier code synthesis, full-stack architecture & deep reasoning'
+  },
+  {
+    id: 'openrouter/google/gemma-4-26b-a4b-it:free',
+    label: 'Google Gemma 4 26B MoE',
+    provider: 'openrouter',
+    providerModelName: 'google/gemma-4-26b-a4b-it:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '128K',
+    bestFor: 'High-throughput 2026 MoE coding, UI design & structured analysis',
+    dailyLimit24h: 25,
+    description: 'High-throughput 2026 MoE coding, UI design & structured analysis'
   },
   {
     id: 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-    label: 'Nemotron 3 Nano Omni Reasoning (Free)',
+    label: 'Nemotron 3 Nano Omni Reasoning',
     provider: 'openrouter',
     providerModelName: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     supportsTools: true,
@@ -112,7 +165,7 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'openrouter/cohere/north-mini-code:free',
-    label: 'Cohere North Mini Code (Free)',
+    label: 'Cohere North Mini Code',
     provider: 'openrouter',
     providerModelName: 'cohere/north-mini-code:free',
     supportsTools: true,
@@ -124,7 +177,7 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'openrouter/nvidia/nemotron-3.5-super-vl:free',
-    label: 'Nemotron 3.5 Super VL (Free)',
+    label: 'Nemotron 3.5 Super VL',
     provider: 'openrouter',
     providerModelName: 'nvidia/nemotron-3.5-super-vl:free',
     supportsTools: true,
@@ -136,7 +189,7 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'openrouter/nvidia/nemotron-3.5-lightning:free',
-    label: 'Nemotron 3.5 Lightning (Free)',
+    label: 'Nemotron 3.5 Lightning',
     provider: 'openrouter',
     providerModelName: 'nvidia/nemotron-3.5-lightning:free',
     supportsTools: true,
@@ -172,9 +225,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'openrouter/meta-llama/llama-3.3-70b-instruct:free',
-    label: 'Llama 3.3 70B',
+    label: 'Llama 3.3 70B (Routed to Gemma 4 31B)',
     provider: 'openrouter',
-    providerModelName: 'openrouter/free',
+    providerModelName: 'google/gemma-4-31b-it:free',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
@@ -184,9 +237,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'openrouter/mistralai/mistral-7b-instruct:free',
-    label: 'Mistral 7B',
+    label: 'Liquid LFM 3 1.7B',
     provider: 'openrouter',
-    providerModelName: 'liquid/lfm-2.5-2.6b:free',
+    providerModelName: 'liquid/lfm-3-1.7b:free',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '32K',
@@ -208,7 +261,7 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'groq/openai/gpt-oss-120b',
-    label: 'GPT-OSS 120B (Free)',
+    label: 'GPT-OSS 120B',
     provider: 'groq',
     providerModelName: 'openai/gpt-oss-120b',
     supportsTools: true,
@@ -220,7 +273,7 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'groq/qwen/qwen3.8-27b',
-    label: 'Qwen 3.8 27B (Free)',
+    label: 'Qwen 3.8 27B',
     provider: 'groq',
     providerModelName: 'qwen/qwen3.8-27b',
     supportsTools: true,
@@ -232,7 +285,7 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
   },
   {
     id: 'groq/openai/gpt-oss-20b',
-    label: 'GPT-OSS 20B (Free)',
+    label: 'GPT-OSS 20B',
     provider: 'groq',
     providerModelName: 'openai/gpt-oss-20b',
     supportsTools: true,
@@ -241,18 +294,6 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     bestFor: 'Instant low-latency responses & rapid agent routing',
     dailyLimit24h: 10,
     description: 'Instant low-latency responses & rapid agent routing'
-  },
-  {
-    id: 'groq/llama-3.3-70b-versatile',
-    label: 'Llama 3.3 70B Versatile',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-120b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'High-throughput general reasoning & versatile task execution',
-    dailyLimit24h: 10,
-    description: 'High-throughput general reasoning & versatile task execution'
   },
   {
     id: 'groq/deepseek-r1-distill-llama-70b',
@@ -301,18 +342,6 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     bestFor: 'Multilingual dialogue, structured drafting & text generation',
     dailyLimit24h: 10,
     description: 'Multilingual dialogue, structured drafting & text generation'
-  },
-  {
-    id: 'groq/llama-3.1-8b-instant',
-    label: 'Llama 3.1 8B Instant',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-20b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Ultra-low-latency responses & real-time conversational tasks',
-    dailyLimit24h: 10,
-    description: 'Ultra-low-latency responses & real-time conversational tasks'
   },
   {
     id: 'groq/gemma2-9b-it',
@@ -366,9 +395,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     id: 'xkiro/minimax/minimax-m3.1-flash',
     label: 'MiniMax M3.1 Flash',
     provider: 'xkiro',
-    providerModelName: 'mistralai/ministral-14b',
+    providerModelName: 'minimax/minimax-m3.1-flash',
     supportsTools: true,
-    costTier: 'free',
+    costTier: 'low',
     contextWindow: '1M',
     bestFor: 'High-speed 1M context comprehension & rapid executive summarization',
     dailyLimit24h: 6,
@@ -471,256 +500,100 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     description: 'Ultra-lightweight classification & instant edge routing'
   },
   {
-    id: 'xkiro/qwen/qwen3.8-omni-flash:free',
-    label: 'Qwen3.8 Omni Flash',
+    id: 'xkiro/mistralai/mistral-large-4-0',
+    label: 'Mistral Large 4',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.8-omni-flash:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '1M',
-    bestFor: '1M context RAG, enterprise document retrieval & memory search',
-    dailyLimit24h: 6,
-    description: '1M context RAG, enterprise document retrieval & memory search'
-  },
-  {
-    id: 'xkiro/qwen/qwen3.8-max:free',
-    label: 'Qwen3.8 Max',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.8-max:free',
+    providerModelName: 'mistralai/mistral-large-4-0',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '256K',
-    bestFor: 'Primary agent orchestrator, complex planning & structured JSON tool calling',
+    bestFor: '2026 Frontier systems architecture, deep research & executive synthesis',
     dailyLimit24h: 6,
-    description: 'Primary agent orchestrator, complex planning & structured JSON tool calling'
+    description: '2026 Frontier systems architecture, deep research & executive synthesis'
   },
   {
-    id: 'xkiro/qwen/qwen3.7-max:free',
-    label: 'Qwen3.7 Max',
+    id: 'xkiro/deepseek/deepseek-v4-pro-0813',
+    label: 'DeepSeek V4 Pro 0813',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.7-max:free',
+    providerModelName: 'deepseek/deepseek-v4-pro-0813',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '256K',
-    bestFor: 'Advanced logical deduction, deep analysis & strategic planning',
+    bestFor: 'Frontier software engineering, formal reasoning & multi-file debugging',
     dailyLimit24h: 6,
-    description: 'Advanced logical deduction, deep analysis & strategic planning'
+    description: 'Frontier software engineering, formal reasoning & multi-file debugging'
   },
   {
-    id: 'xkiro/qwen/qwen3.7-plus:free',
-    label: 'Qwen3.7 Plus',
+    id: 'xkiro/deepseek/deepseek-v4.1-flash',
+    label: 'DeepSeek V4.1 Flash',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.7-plus:free',
+    providerModelName: 'deepseek/deepseek-v4.1-flash',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '256K',
-    bestFor: 'Multi-step workflow execution & intelligent assistant tasks',
+    bestFor: 'Ultra-fast research synthesis, coding & structured tool calling',
     dailyLimit24h: 6,
-    description: 'Multi-step workflow execution & intelligent assistant tasks'
+    description: 'Ultra-fast research synthesis, coding & structured tool calling'
   },
   {
-    id: 'xkiro/qwen/qwen3.7-flash:free',
-    label: 'Qwen3.7 Flash',
+    id: 'xkiro/deepseek/deepseek-v4-flash-0731',
+    label: 'DeepSeek V4 Flash 0731',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.7-flash:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '1M',
-    bestFor: 'Ultra-fast routing & long conversation history summarization',
-    dailyLimit24h: 6,
-    description: 'Ultra-fast routing & long conversation history summarization'
-  },
-  {
-    id: 'xkiro/qwen/qwen3.6-plus:free',
-    label: 'Qwen3.6 Plus',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.6-plus:free',
+    providerModelName: 'deepseek/deepseek-v4-flash-0731',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '256K',
-    bestFor: 'Structured schema output & general analytical reasoning',
+    bestFor: 'Low-latency reasoning, algorithmic validation & technical drafting',
     dailyLimit24h: 6,
-    description: 'Structured schema output & general analytical reasoning'
+    description: 'Low-latency reasoning, algorithmic validation & technical drafting'
   },
   {
-    id: 'xkiro/qwen/qwen3.6-max-preview:free',
-    label: 'Qwen3.6 Max Preview',
+    id: 'xkiro/nvidia/nemotron-3-ultra',
+    label: 'Nemotron 3 Ultra',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.6-max-preview:free',
+    providerModelName: 'nvidia/nemotron-3-ultra',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '256K',
-    bestFor: 'Complex problem solving & systems architecture design',
+    bestFor: 'Flagship deep reasoning, security auditing & complex problem solving',
     dailyLimit24h: 6,
-    description: 'Complex problem solving & systems architecture design'
+    description: 'Flagship deep reasoning, security auditing & complex problem solving'
   },
   {
-    id: 'xkiro/qwen/qwen3.6-27b:free',
-    label: 'Qwen3.6 27B',
+    id: 'xkiro/nvidia/nemotron-3-nano-omni',
+    label: 'Nemotron 3 Nano Omni',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.6-27b:free',
+    providerModelName: 'nvidia/nemotron-3-nano-omni',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: 'Fast instruction adherence & technical documentation writing',
+    bestFor: 'Fast reasoning & multimodal context compression',
     dailyLimit24h: 6,
-    description: 'Fast instruction adherence & technical documentation writing'
+    description: 'Fast reasoning & multimodal context compression'
   },
   {
-    id: 'xkiro/qwen/qwen3.6-35b-a3b:free',
-    label: 'Qwen3.6 35B A3B',
+    id: 'xkiro/nvidia/nemotron-3.5-super-vl',
+    label: 'Nemotron 3.5 Super VL',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.6-35b-a3b:free',
+    providerModelName: 'nvidia/nemotron-3.5-super-vl',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: 'Efficient MoE reasoning & rapid coding assistance',
+    bestFor: 'UI/UX design synthesis, visual reasoning & multimodal layout review',
     dailyLimit24h: 6,
-    description: 'Efficient MoE reasoning & rapid coding assistance'
+    description: 'UI/UX design synthesis, visual reasoning & multimodal layout review'
   },
   {
-    id: 'xkiro/qwen/qwen3.5-plus:free',
-    label: 'Qwen3.5 Plus',
+    id: 'xkiro/google/gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
     provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.5-plus:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Daily workspace productivity, summarization & reliable tool calling',
-    dailyLimit24h: 6,
-    description: 'Daily workspace productivity, summarization & reliable tool calling'
-  },
-  {
-    id: 'xkiro/qwen/qwen3.5-omni-plus:free',
-    label: 'Qwen3.5 Omni Plus',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.5-omni-plus:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Multimodal content analysis & cross-document synthesis',
-    dailyLimit24h: 6,
-    description: 'Multimodal content analysis & cross-document synthesis'
-  },
-  {
-    id: 'xkiro/qwen/qwen3.5-flash:free',
-    label: 'Qwen3.5 Flash',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.5-flash:free',
+    providerModelName: 'google/gemini-3.8-flash',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Low-latency dialogue & high-speed structured data extraction',
+    bestFor: 'High-speed 1M context RAG & cross-document synthesis',
     dailyLimit24h: 6,
-    description: 'Low-latency dialogue & high-speed structured data extraction'
-  },
-  {
-    id: 'xkiro/qwen/qwen3.5-397b-a17b:free',
-    label: 'Qwen3.5 397B A17B',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.5-397b-a17b:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Advanced mathematics, logic verification & critic evaluation',
-    dailyLimit24h: 6,
-    description: 'Advanced mathematics, logic verification & critic evaluation'
-  },
-  {
-    id: 'xkiro/qwen/qwen3.5-omni-flash:free',
-    label: 'Qwen3.5 Omni Flash',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3.5-omni-flash:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '1M',
-    bestFor: 'Long-context memory retention & rapid multimodal processing',
-    dailyLimit24h: 6,
-    description: 'Long-context memory retention & rapid multimodal processing'
-  },
-  {
-    id: 'xkiro/qwen/qwen3-max:free',
-    label: 'Qwen3 Max',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3-max:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Heavy-duty analytical reasoning & enterprise workflow execution',
-    dailyLimit24h: 6,
-    description: 'Heavy-duty analytical reasoning & enterprise workflow execution'
-  },
-  {
-    id: 'xkiro/qwen/qwen-plus-2025-07-28:free',
-    label: 'Qwen Plus 0728',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen-plus-2025-07-28:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Stable general conversation & deterministic JSON formatting',
-    dailyLimit24h: 6,
-    description: 'Stable general conversation & deterministic JSON formatting'
-  },
-  {
-    id: 'xkiro/qwen/qwen3-coder-plus:free',
-    label: 'Qwen3 Coder Plus',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3-coder-plus:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '1M',
-    bestFor: 'Full-stack engineering, scripting & 1M repository comprehension',
-    dailyLimit24h: 6,
-    description: 'Full-stack engineering, scripting & 1M repository comprehension'
-  },
-  {
-    id: 'xkiro/qwen/qwen3-vl-plus:free',
-    label: 'Qwen3 VL Plus',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3-vl-plus:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Screenshot inspection, UI review & visual data analysis',
-    dailyLimit24h: 6,
-    description: 'Screenshot inspection, UI review & visual data analysis'
-  },
-  {
-    id: 'xkiro/qwen/qwen3-omni-flash:free',
-    label: 'Qwen3 Omni Flash',
-    provider: 'xkiro',
-    providerModelName: 'qwen/qwen3-omni-flash:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '1M',
-    bestFor: 'High-throughput omnimodal synthesis & long-context analysis',
-    dailyLimit24h: 6,
-    description: 'High-throughput omnimodal synthesis & long-context analysis'
-  },
-  {
-    id: 'xkiro/meituan/longcat-2.5-preview:free',
-    label: 'LongCat 2.5 Preview',
-    provider: 'xkiro',
-    providerModelName: 'meituan/longcat-2.5-preview:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '512K',
-    bestFor: 'Long-context document reading & comprehensive executive summaries',
-    dailyLimit24h: 6,
-    description: 'Long-context document reading & comprehensive executive summaries'
-  },
-  {
-    id: 'xkiro/meituan/longcat-2.0',
-    label: 'LongCat 2.0',
-    provider: 'xkiro',
-    providerModelName: 'meituan/longcat-2.0',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Large text corpus analysis & deep information retrieval',
-    dailyLimit24h: 6,
-    description: 'Large text corpus analysis & deep information retrieval'
+    description: 'High-speed 1M context RAG & cross-document synthesis'
   },
   {
     id: 'xkiro/sensenova/sensenova-6.8-flash-lite',
@@ -905,25 +778,7 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
 ];
 
 const LEGACY_PROVIDER_MODEL_ALIASES: Record<string, string> = {
-  'llama-3.3-70b-versatile': 'openai/gpt-oss-120b',
-  'deepseek-r1-distill-llama-70b': 'openai/gpt-oss-120b',
-  'llama-3.2-90b-vision-preview': 'openai/gpt-oss-120b',
-  'deepseek-r1-distill-qwen-32b': 'openai/gpt-oss-120b',
-  'qwen-2.5-coder-32b': 'openai/gpt-oss-120b',
-  'qwen-2.5-32b': 'qwen/qwen3.8-27b',
-  'llama-3.2-11b-vision-preview': 'qwen/qwen3.8-27b',
-  'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
-  'gemma2-9b-it': 'openai/gpt-oss-20b',
-  'whisper-large-v3-turbo': 'openai/gpt-oss-20b',
-  'meta-llama/llama-3.1-405b-instruct:free': 'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'qwen/qwen-2.5-coder-32b-instruct:free': 'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'meta-llama/llama-3.3-70b-instruct:free': 'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'mistralai/mistral-7b-instruct:free': 'liquid/lfm-2.5-2.6b:free',
-  'meta-llama/llama-3.2-11b-vision-instruct:free': 'nvidia/nemotron-3.5-super-vl:free',
-  'minimax/minimax-m3.1-flash': 'mistralai/ministral-14b',
-  'qwen/qwen3-coder-plus:free': 'mistralai/devstral-medium',
-  'qwen/qwen3.8-max:free': 'mistralai/mistral-large-2512',
-  'qwen/qwen3.6-35b-a3b:free': 'mistralai/codestral-2508'
+  ...LEGACY_SPECIALIST_ALIASES
 };
 
 export function normalizeProviderModelSlug(provider: ModelProvider, rawModelName: string): string {
@@ -953,23 +808,36 @@ export function normalizeProviderModelSlug(provider: ModelProvider, rawModelName
     return LEGACY_PROVIDER_MODEL_ALIASES[cleaned] || cleaned;
   }
 
-  if (cleaned.startsWith('gemini/')) {
-    cleaned = cleaned.slice('gemini/'.length);
-  }
-  return cleaned;
+  return resolveGeminiApiModelName(cleaned);
 }
 
 export function getAllowlistedModel(modelId: string): ModelRegistryEntry {
   const normalizedId = (modelId || '').trim();
-  if (!normalizedId) {
+  const normalizedLower = normalizedId.toLowerCase();
+  if (
+    !normalizedId ||
+    normalizedLower === 'auto' ||
+    normalizedLower === 'pryzm-1' ||
+    normalizedLower === 'pryzm 1' ||
+    normalizedLower === 'pryzmium/orchestrator-auto'
+  ) {
     return MODEL_ALLOWLIST[0];
   }
 
-  const exactMatch = MODEL_ALLOWLIST.find(
-    (m) => m.id === normalizedId || m.providerModelName === normalizedId
-  );
+  const liveMatch = liveDiscoveredModelsById.get(normalizedLower);
+  if (liveMatch) {
+    return liveMatch;
+  }
+
+  const exactMatch =
+    MODEL_ALLOWLIST.find((m) => m.id === normalizedId) ||
+    MODEL_ALLOWLIST.find((m) => !m.isAutoOrchestrator && m.providerModelName === normalizedId);
   if (exactMatch) {
     return exactMatch;
+  }
+
+  if (normalizedId === 'gemini-3.8-flash' || normalizedId === 'gemini/gemini-3.8-flash') {
+    return MODEL_ALLOWLIST[1];
   }
 
   if (normalizedId.startsWith('gemini/')) {
@@ -1051,18 +919,30 @@ export interface ModelToolCall {
 
 export interface ModelTurnResponse {
   text: string;
+  thinkingText?: string;
   toolCalls: ModelToolCall[];
   tokensUsed: number;
   usedModelId: string;
+  activeProvider: ModelProvider;
+  activeModel: string;
+  compressedTurnsCount?: number;
+  compressionSavedChars?: number;
   fallbackNotice?: string;
 }
 
 let geminiClient: GoogleGenAI | null = null;
+let cachedGeminiApiKey = '';
 
 function getGeminiClient(): GoogleGenAI {
-  if (!geminiClient) {
+  const rawKey = process.env.GEMINI_API_KEY || '';
+  const apiKey = rawKey.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  if (!apiKey) {
+    throw new Error('Gemini API key is not configured on the server.');
+  }
+  if (!geminiClient || cachedGeminiApiKey !== apiKey) {
+    cachedGeminiApiKey = apiKey;
     geminiClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build'
@@ -1080,105 +960,10 @@ export interface OpenAICompatibleProviderConfig {
   headers: Record<string, string>;
 }
 
-const DEFAULT_CLIENT_USER_AGENT =
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-
 export function getOpenAICompatibleConfig(
   provider: ModelProvider
 ): OpenAICompatibleProviderConfig | null {
-  switch (provider) {
-    case 'openrouter': {
-      const apiKey = (process.env.GAMA_API_KEY || process.env.OPENROUTER_API_KEY)?.trim();
-      if (!apiKey) {
-        return null;
-      }
-      const rawUrl = (
-        process.env.GAMA_BASE_URL ||
-        process.env.OPENROUTER_BASE_URL ||
-        'https://openrouter.ai/api/v1'
-      )
-        .trim()
-        .replace(/\/+$/, '');
-      const baseUrl = rawUrl.endsWith('/v1')
-        ? rawUrl
-        : rawUrl.endsWith('/api')
-          ? `${rawUrl}/v1`
-          : `${rawUrl}/api/v1`;
-      return {
-        provider: 'openrouter',
-        baseUrl,
-        apiKey,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': (process.env.APP_URL || 'https://pryzmium.app').trim(),
-          'X-Title': 'Pryzmium Workspace',
-          'User-Agent': DEFAULT_CLIENT_USER_AGENT
-        }
-      };
-    }
-
-    case 'groq': {
-      const apiKey = (process.env.BETA_API_KEY || process.env.GROQ_API_KEY)?.trim();
-      if (!apiKey) {
-        return null;
-      }
-      const rawUrl = (
-        process.env.BETA_BASE_URL ||
-        process.env.GROQ_BASE_URL ||
-        'https://api.groq.com/openai/v1'
-      )
-        .trim()
-        .replace(/\/+$/, '');
-      const baseUrl = rawUrl.endsWith('/openai/v1')
-        ? rawUrl
-        : rawUrl.endsWith('/v1')
-          ? rawUrl.replace(/\/v1$/, '/openai/v1')
-          : `${rawUrl}/openai/v1`;
-      return {
-        provider: 'groq',
-        baseUrl,
-        apiKey,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'User-Agent': DEFAULT_CLIENT_USER_AGENT
-        }
-      };
-    }
-
-    case 'xkiro': {
-      const xkiroKey = (process.env.ALPHA_API_KEY || process.env.XKIRO_API_KEY)?.trim();
-      if (!xkiroKey) {
-        return null;
-      }
-      const rawXkiroUrl = (
-        process.env.ALPHA_BASE_URL ||
-        process.env.XKIRO_BASE_URL ||
-        'https://xkiro.com/v1'
-      )
-        .trim()
-        .replace('api.xkiro.ai', 'xkiro.com')
-        .replace(/\/+$/, '');
-      const baseUrl = rawXkiroUrl.endsWith('/v1') ? rawXkiroUrl : `${rawXkiroUrl}/v1`;
-      return {
-        provider: 'xkiro',
-        baseUrl,
-        apiKey: xkiroKey,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${xkiroKey}`,
-          'User-Agent': DEFAULT_CLIENT_USER_AGENT
-        }
-      };
-    }
-
-    default:
-      return null;
-  }
+  return getOpenAICompatibleGatewayConfig(provider);
 }
 
 function normalizeJsonSchemaForOpenAI(schema: unknown): unknown {
@@ -1203,20 +988,21 @@ function normalizeJsonSchemaForOpenAI(schema: unknown): unknown {
 }
 
 export function isCodingModelEntry(entry: ModelRegistryEntry): boolean {
+  if (entry.isAutoOrchestrator) return true;
   const composite = `${entry.id} ${entry.providerModelName} ${entry.label} ${entry.bestFor}`.toLowerCase();
   return (
+    composite.includes('pryzm') ||
     composite.includes('coder') ||
     composite.includes('codestral') ||
     composite.includes('devstral') ||
     composite.includes('mini-code') ||
     composite.includes('deepseek-r1') ||
+    composite.includes('deepseek-v4') ||
     composite.includes('gpt-oss-120b') ||
-    composite.includes('nemotron-3-ultra-550b') ||
-    composite.includes('qwen3.8-max') ||
-    composite.includes('qwen3.7-max') ||
-    composite.includes('qwen3.6-max') ||
-    composite.includes('qwen3-max') ||
-    composite.includes('qwen3.6-35b-a3b') ||
+    composite.includes('nemotron-3-ultra') ||
+    composite.includes('gemma-4-31b') ||
+    composite.includes('gemma-4-26b') ||
+    composite.includes('mistral-large-4-0') ||
     composite.includes('mistral-large')
   );
 }
@@ -1319,90 +1105,97 @@ export function sanitizeGeneratedCodeResponse(rawText: string): string {
   );
 }
 
-function getProviderModelCandidates(
-  provider: ModelProvider,
-  requestedModelName: string,
-  isCodingTask = false
-): string[] {
-  const now = Date.now();
-  const normalizedRequested = normalizeProviderModelSlug(provider, requestedModelName);
-  let fallbacks: string[] = [];
-  if (provider === 'xkiro') {
-    fallbacks = isCodingTask
-      ? [
-          normalizedRequested,
-          'mistralai/devstral-medium',
-          'mistralai/codestral-2508',
-          'mistralai/mistral-large-2512',
-          'cohere/north-mini-code',
-          'qwen/qwen3.7-max:free',
-          'cohere/command-a-reasoning',
-          'mistralai/mistral-medium-3.5'
-        ]
-      : [
-          normalizedRequested,
-          'mistralai/mistral-large-2512',
-          'mistralai/mistral-medium-3.5',
-          'qwen/qwen3.7-max:free',
-          'mistralai/ministral-14b',
-          'qwen/qwen3.7-flash:free'
-        ];
-  } else if (provider === 'groq') {
-    fallbacks = isCodingTask
-      ? [
-          normalizedRequested,
-          'openai/gpt-oss-120b',
-          'qwen/qwen3.8-27b',
-          'openai/gpt-oss-20b'
-        ]
-      : [
-          normalizedRequested,
-          'openai/gpt-oss-120b',
-          'qwen/qwen3.8-27b',
-          'openai/gpt-oss-20b'
-        ];
-  } else if (provider === 'openrouter') {
-    fallbacks = isCodingTask
-      ? [
-          normalizedRequested,
-          'nvidia/nemotron-3-ultra-550b-a55b:free',
-          'poolside/laguna-s-2.1:free',
-          'cohere/north-mini-code:free',
-          'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-          'openrouter/free'
-        ]
-      : [
-          normalizedRequested,
-          'nvidia/nemotron-3-ultra-550b-a55b:free',
-          'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-          'poolside/laguna-s-2.1:free',
-          'cohere/north-mini-code:free',
-          'nvidia/nemotron-3.5-super-vl:free',
-          'openrouter/free'
-        ];
-  } else {
-    fallbacks = [normalizedRequested];
-  }
-
-  const unique = Array.from(new Set(fallbacks.filter(Boolean)));
-  const ready = unique.filter((m) => (modelBusyCooldownUntil.get(`${provider}:${m}`) || 0) <= now);
-  const cooling = unique.filter((m) => (modelBusyCooldownUntil.get(`${provider}:${m}`) || 0) > now);
-  return [...ready, ...cooling];
+interface OpenAIMessageChoice {
+  content?: string | Array<{ type?: string; text?: string }> | null;
+  reasoning_content?: string | null;
+  reasoning?: string | null;
+  tool_calls?: Array<{
+    function?: { name?: string; arguments?: string };
+  }>;
 }
 
-async function callOpenAICompatibleAdapter(params: {
-  entry: ModelRegistryEntry;
+function extractOpenAIContentAndThinking(choice?: OpenAIMessageChoice): {
+  content: string;
+  thinking: string;
+} {
+  if (!choice) return { content: '', thinking: '' };
+
+  let rawContent = '';
+  if (typeof choice.content === 'string' && choice.content.trim()) {
+    rawContent = choice.content.trim();
+  } else if (Array.isArray(choice.content)) {
+    rawContent = choice.content
+      .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+  }
+
+  let thinking = '';
+  if (typeof choice.reasoning_content === 'string' && choice.reasoning_content.trim()) {
+    thinking = choice.reasoning_content.trim();
+  } else if (typeof choice.reasoning === 'string' && choice.reasoning.trim()) {
+    thinking = choice.reasoning.trim();
+  }
+
+  if (rawContent) {
+    const thinkBlocks: string[] = [];
+    const stripped = rawContent
+      .replace(/<think>([\s\S]*?)<\/think>/gi, (_m, inner: string) => {
+        if (inner && inner.trim()) {
+          thinkBlocks.push(inner.trim());
+        }
+        return '';
+      })
+      .trim();
+    if (thinkBlocks.length > 0) {
+      thinking = [thinking, ...thinkBlocks].filter(Boolean).join('\n\n');
+      if (stripped) {
+        rawContent = stripped;
+      }
+    }
+  }
+
+  if (!rawContent && thinking) {
+    return { content: thinking, thinking: '' };
+  }
+
+  return {
+    content: rawContent,
+    thinking: thinking.slice(0, 3200)
+  };
+}
+
+function createGatewayError(message: string, statusCode?: number): Error {
+  return Object.assign(new Error(message), {
+    ...(typeof statusCode === 'number' ? { statusCode } : {})
+  });
+}
+
+function extractErrorStatusCode(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const candidate = err as { status?: number; statusCode?: number; code?: number };
+  if (typeof candidate.statusCode === 'number') return candidate.statusCode;
+  if (typeof candidate.status === 'number') return candidate.status;
+  if (typeof candidate.code === 'number') return candidate.code;
+  const msg = err instanceof Error ? err.message : '';
+  const match = /\b(400|401|402|403|404|408|422|429|500|502|503|504)\b/.exec(msg);
+  return match ? Number(match[1]) : undefined;
+}
+
+async function callSingleOpenAIRoute(params: {
+  route: SpecialistRoute;
+  usedModelId: string;
+  supportsTools: boolean;
   systemInstruction: string;
   messages: AgentConversationMessage[];
   functionDeclarations: FunctionDeclaration[];
   isCodingTask?: boolean;
 }): Promise<ModelTurnResponse> {
-  const cfg = getOpenAICompatibleConfig(params.entry.provider);
+  const cfg = getOpenAICompatibleGatewayConfig(params.route.provider);
   if (!cfg) {
-    throw new Error('Upstream API key is not configured on the server.');
+    throw new Error(`Provider ${params.route.provider} is not configured on the server.`);
   }
-
-  const isCoding = Boolean(params.isCodingTask || isCodingModelEntry(params.entry));
 
   const openAiMessages: Array<Record<string, unknown>> = [
     { role: 'system', content: params.systemInstruction }
@@ -1423,7 +1216,7 @@ async function callOpenAICompatibleAdapter(params: {
   }
 
   const toolsPayload =
-    params.entry.supportsTools && params.functionDeclarations.length > 0
+    params.supportsTools && params.functionDeclarations.length > 0
       ? params.functionDeclarations.map((fn) => ({
           type: 'function',
           function: {
@@ -1434,24 +1227,38 @@ async function callOpenAICompatibleAdapter(params: {
         }))
       : undefined;
 
-  const candidateModels = getProviderModelCandidates(
-    params.entry.provider,
-    params.entry.providerModelName,
-    isCoding
-  );
+  const isCoding = Boolean(params.isCodingTask);
+  const samplingParams = {
+    temperature: params.route.temperature ?? (isCoding ? 0.15 : 0.35),
+    top_p: isCoding ? 0.92 : 0.95,
+    max_tokens: params.route.maxTokens ?? (isCoding ? 8192 : 6144)
+  };
 
-  const requestTimeoutMs = isCoding ? 22_000 : 12_500;
-  const samplingParams = isCoding
-    ? { temperature: 0.15, top_p: 0.92, max_tokens: 8192 }
-    : { temperature: 0.35, top_p: 0.95, max_tokens: 4096 };
+  const buildMessagesPayload = (useSystemRole: boolean): Array<Record<string, unknown>> => {
+    if (useSystemRole) {
+      return openAiMessages;
+    }
+    const withoutSystem = openAiMessages.slice(1).map((m) => ({ ...m }));
+    const firstUserIdx = withoutSystem.findIndex((m) => m.role === 'user');
+    const systemPrefix = `[System Instructions]\n${params.systemInstruction}\n\n[User Request]\n`;
+    if (firstUserIdx >= 0) {
+      withoutSystem[firstUserIdx] = {
+        ...withoutSystem[firstUserIdx],
+        content: `${systemPrefix}${String(withoutSystem[firstUserIdx].content || '')}`
+      };
+      return withoutSystem;
+    }
+    return [{ role: 'user', content: systemPrefix.trim() }, ...withoutSystem];
+  };
 
   const executeCompletionRequest = async (
-    modelSlug: string,
     includeTools: boolean,
-    includeMaxTokens = true
+    includeMaxTokens: boolean,
+    includeSampling: boolean,
+    useSystemRole = true
   ) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+    const timer = setTimeout(() => controller.abort(), params.route.timeoutMs);
     try {
       const { max_tokens, ...baseSampling } = samplingParams;
       return await fetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
@@ -1459,9 +1266,9 @@ async function callOpenAICompatibleAdapter(params: {
         headers: cfg.headers,
         signal: controller.signal,
         body: JSON.stringify({
-          model: modelSlug,
-          messages: openAiMessages,
-          ...baseSampling,
+          model: params.route.model,
+          messages: buildMessagesPayload(useSystemRole),
+          ...(includeSampling ? baseSampling : {}),
           ...(includeMaxTokens ? { max_tokens } : {}),
           ...(includeTools && toolsPayload ? { tools: toolsPayload, tool_choice: 'auto' } : {})
         })
@@ -1471,97 +1278,86 @@ async function callOpenAICompatibleAdapter(params: {
     }
   };
 
-  let lastErrorText = 'Upstream error';
+  let response = await executeCompletionRequest(Boolean(toolsPayload), true, true, true);
+  if (!response.ok && (response.status === 400 || response.status === 422) && toolsPayload) {
+    response = await executeCompletionRequest(false, true, true, true);
+  }
+  if (!response.ok && (response.status === 400 || response.status === 422)) {
+    response = await executeCompletionRequest(false, false, false, true);
+  }
+  if (!response.ok && (response.status === 400 || response.status === 422)) {
+    response = await executeCompletionRequest(false, false, false, false);
+  }
 
-  for (const candidateModel of candidateModels) {
-    const cooldownKey = `${params.entry.provider}:${candidateModel}`;
-    try {
-      let response = await executeCompletionRequest(candidateModel, Boolean(toolsPayload), true);
-      if (!response.ok && toolsPayload) {
-        response = await executeCompletionRequest(candidateModel, false, true);
-      }
-      if (!response.ok) {
-        response = await executeCompletionRequest(candidateModel, false, false);
-      }
+  const rawText = (await response.text().catch(() => '')).trim();
+  if (!response.ok) {
+    markRouteCooldown(params.route.provider, params.route.model, response.status);
+    throw createGatewayError(
+      `HTTP ${response.status} on ${params.route.provider}/${params.route.model}: ${rawText.slice(0, 140)}`,
+      response.status
+    );
+  }
 
-      const rawText = (await response.text().catch(() => '')).trim();
-      if (!response.ok) {
-        lastErrorText = `${response.status}: ${rawText.slice(0, 160)}`;
-        modelBusyCooldownUntil.set(cooldownKey, Date.now() + 90_000);
-        continue;
-      }
+  let data: {
+    error?: { message?: string; code?: number | string };
+    choices?: Array<{
+      message?: OpenAIMessageChoice;
+    }>;
+    usage?: { total_tokens?: number };
+  };
+  try {
+    data = JSON.parse(rawText) as typeof data;
+  } catch {
+    markRouteCooldown(params.route.provider, params.route.model, 502);
+    throw createGatewayError(
+      `Invalid JSON from ${params.route.provider}/${params.route.model}: ${rawText.slice(0, 100)}`,
+      502
+    );
+  }
 
-      const data = JSON.parse(rawText) as {
-        error?: { message?: string; code?: number | string };
-        choices?: Array<{
-          message?: {
-            content?: string | null;
-            reasoning_content?: string | null;
-            tool_calls?: Array<{
-              function?: { name?: string; arguments?: string };
-            }>;
-          };
-        }>;
-        usage?: { total_tokens?: number };
-      };
+  if (data.error) {
+    const errCode = typeof data.error.code === 'number' ? data.error.code : 502;
+    markRouteCooldown(params.route.provider, params.route.model, errCode);
+    throw createGatewayError(data.error.message || 'Upstream model error', errCode);
+  }
 
-      if (data.error) {
-        lastErrorText = data.error.message || 'Upstream model error';
-        modelBusyCooldownUntil.set(cooldownKey, Date.now() + 90_000);
-        continue;
-      }
-
-      const choice = data.choices?.[0]?.message;
-      const toolCalls: ModelToolCall[] = [];
-
-      if (choice?.tool_calls && Array.isArray(choice.tool_calls)) {
-        for (const tc of choice.tool_calls) {
-          if (tc.function?.name) {
-            let parsedArgs: Record<string, unknown> = {};
-            try {
-              parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-            } catch {
-              parsedArgs = {};
-            }
-            toolCalls.push({
-              name: tc.function.name,
-              args: parsedArgs
-            });
-          }
+  const choice = data.choices?.[0]?.message;
+  const toolCalls: ModelToolCall[] = [];
+  if (choice?.tool_calls && Array.isArray(choice.tool_calls)) {
+    for (const tc of choice.tool_calls) {
+      if (tc.function?.name) {
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+        } catch {
+          parsedArgs = {};
         }
+        toolCalls.push({ name: tc.function.name, args: parsedArgs });
       }
-
-      const rawContentText = (choice?.content || choice?.reasoning_content || '').trim();
-      const contentText = isCoding
-        ? sanitizeGeneratedCodeResponse(rawContentText)
-        : rawContentText;
-      if (!contentText && toolCalls.length === 0) {
-        lastErrorText = 'Empty completion returned by upstream model';
-        modelBusyCooldownUntil.set(cooldownKey, Date.now() + 60_000);
-        continue;
-      }
-
-      modelBusyCooldownUntil.delete(cooldownKey);
-      return {
-        text: contentText,
-        toolCalls,
-        tokensUsed: data.usage?.total_tokens || 350,
-        usedModelId: params.entry.id
-      };
-    } catch (err) {
-      lastErrorText = err instanceof Error ? err.message : 'Request failed';
-      modelBusyCooldownUntil.set(cooldownKey, Date.now() + 60_000);
     }
   }
 
-  const safeErrBody = lastErrorText
-    .replace(/AIza[0-9A-Za-z\-_]{25,}/g, '[REDACTED]')
-    .replace(/sk-[0-9A-Za-z\-_]{20,}/g, '[REDACTED]')
-    .replace(/gsk_[0-9A-Za-z\-_]{20,}/g, '[REDACTED]')
-    .replace(/xai-[0-9A-Za-z\-_]{20,}/g, '[REDACTED]')
-    .replace(/Bearer\s+[0-9A-Za-z\-._~+/]+=*/gi, 'Bearer [REDACTED]')
-    .slice(0, 180);
-  throw new Error(`${params.entry.label} gateway error: ${safeErrBody}`);
+  const extractedOpenAI = extractOpenAIContentAndThinking(choice);
+  const rawContentText = extractedOpenAI.content;
+  const contentText =
+    isCoding || rawContentText.includes('```')
+      ? sanitizeGeneratedCodeResponse(rawContentText)
+      : rawContentText;
+  if (!contentText && toolCalls.length === 0) {
+    markRouteCooldown(params.route.provider, params.route.model, 502);
+    throw createGatewayError('Empty completion returned by upstream model', 502);
+  }
+
+  clearRouteCooldown(params.route.provider, params.route.model);
+  return {
+    text: contentText,
+    ...(extractedOpenAI.thinking ? { thinkingText: extractedOpenAI.thinking } : {}),
+    toolCalls,
+    tokensUsed: data.usage?.total_tokens || 350,
+    usedModelId: params.usedModelId,
+    activeProvider: params.route.provider,
+    activeModel: params.route.model
+  };
 }
 
 function normalizeGeminiContents(messages: AgentConversationMessage[]) {
@@ -1601,17 +1397,6 @@ function normalizeGeminiContents(messages: AgentConversationMessage[]) {
   return merged;
 }
 
-function resolveRealGeminiApiModelName(rawModelName: string): string {
-  const cleaned = (rawModelName || '').trim();
-  if (cleaned === 'gemini-3-flash-preview') {
-    return 'gemini-3.8-flash';
-  }
-  if (cleaned === 'gemini-3.1-flash-lite-preview') {
-    return 'gemini-3.1-flash-lite';
-  }
-  return cleaned || 'gemini-3.8-flash';
-}
-
 async function callSingleGeminiModelWithTimeout(params: {
   modelName: string;
   usedModelId: string;
@@ -1622,138 +1407,120 @@ async function callSingleGeminiModelWithTimeout(params: {
   fallbackNotice?: string;
   timeoutMs?: number;
   isCodingTask?: boolean;
+  thinkingLevel?: ThinkingLevel;
 }): Promise<ModelTurnResponse> {
   const ai = getGeminiClient();
   const contents = normalizeGeminiContents(params.messages);
-  const apiModelName = resolveRealGeminiApiModelName(params.modelName);
+  const apiModelName = resolveGeminiApiModelName(params.modelName);
 
   const toolsConfig =
     params.supportsTools && params.functionDeclarations.length > 0
       ? [{ functionDeclarations: params.functionDeclarations }]
       : undefined;
 
-  const timeoutMs = params.timeoutMs || (params.isCodingTask ? 14_000 : 10_000);
+  const isGemini4Series = apiModelName.startsWith('gemini-4-');
+  const thinkingConfig =
+    isGemini4Series && params.thinkingLevel
+      ? {
+          thinkingLevel:
+            apiModelName === 'gemini-4-hydrogen'
+              ? params.thinkingLevel
+              : params.thinkingLevel === ThinkingLevel.XHIGH
+                ? ThinkingLevel.HIGH
+                : params.thinkingLevel,
+          includeThoughts: true
+        }
+      : undefined;
+
+  const timeoutMs = params.timeoutMs || (params.isCodingTask ? 22_000 : 12_000);
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
-  const response = await Promise.race([
-    ai.models.generateContent({
-      model: apiModelName,
-      contents,
-      config: {
-        systemInstruction: params.systemInstruction,
-        ...(toolsConfig ? { tools: toolsConfig } : {})
+  try {
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: apiModelName,
+        contents,
+        config: {
+          systemInstruction: params.systemInstruction,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+          ...(toolsConfig ? { tools: toolsConfig } : {})
+        }
+      }),
+      new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(
+          () => reject(createGatewayError(`Model ${apiModelName} timed out after ${timeoutMs}ms`, 408)),
+          timeoutMs
+        );
+      })
+    ]);
+
+    const toolCalls: ModelToolCall[] = [];
+    if (response.functionCalls && response.functionCalls.length > 0) {
+      for (const fc of response.functionCalls) {
+        if (fc.name) {
+          toolCalls.push({
+            name: fc.name,
+            args: (fc.args as Record<string, unknown>) || {}
+          });
+        }
       }
-    }),
-    new Promise<never>((_, reject) => {
-      timeoutHandle = setTimeout(
-        () => reject(new Error(`Model ${apiModelName} timed out after ${timeoutMs}ms`)),
-        timeoutMs
-      );
-    })
-  ]).finally(() => {
+    }
+
+    const candidateParts = (response.candidates?.[0]?.content?.parts || []) as Array<{
+      text?: string;
+      thought?: boolean;
+    }>;
+    const thoughtText = candidateParts
+      .filter((part) => part.thought === true && typeof part.text === 'string' && part.text.trim())
+      .map((part) => String(part.text).trim())
+      .join('\n\n')
+      .trim()
+      .slice(0, 3200);
+    const answerPartsText = candidateParts
+      .filter((part) => part.thought !== true && typeof part.text === 'string')
+      .map((part) => String(part.text))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+    const rawExtractedText = (answerPartsText || response.text || '').trim();
+    const extractedText =
+      params.isCodingTask || rawExtractedText.includes('```')
+        ? sanitizeGeneratedCodeResponse(rawExtractedText)
+        : rawExtractedText;
+
+    if (!extractedText && toolCalls.length === 0) {
+      const finishReason = response.candidates?.[0]?.finishReason || 'UNKNOWN';
+      markRouteCooldown('gemini', apiModelName, 502);
+      throw createGatewayError(`Empty response from ${apiModelName} (${finishReason})`, 502);
+    }
+
+    const estimatedTokens =
+      response.usageMetadata?.totalTokenCount ||
+      Math.ceil((params.systemInstruction.length + JSON.stringify(contents).length) / 4);
+
+    clearRouteCooldown('gemini', apiModelName);
+    return {
+      text: extractedText,
+      ...(thoughtText ? { thinkingText: thoughtText } : {}),
+      toolCalls,
+      tokensUsed: estimatedTokens,
+      usedModelId: params.usedModelId,
+      activeProvider: 'gemini',
+      activeModel: apiModelName,
+      fallbackNotice: params.fallbackNotice
+    };
+  } catch (err) {
+    const statusCode = extractErrorStatusCode(err);
+    markRouteCooldown('gemini', apiModelName, statusCode ?? 502);
+    if (statusCode && err instanceof Error && !('statusCode' in err)) {
+      throw createGatewayError(err.message, statusCode);
+    }
+    throw err;
+  } finally {
     if (timeoutHandle) {
       clearTimeout(timeoutHandle);
     }
-  });
-
-  const toolCalls: ModelToolCall[] = [];
-  if (response.functionCalls && response.functionCalls.length > 0) {
-    for (const fc of response.functionCalls) {
-      if (fc.name) {
-        toolCalls.push({
-          name: fc.name,
-          args: (fc.args as Record<string, unknown>) || {}
-        });
-      }
-    }
   }
-
-  const candidateParts = response.candidates?.[0]?.content?.parts || [];
-  const rawExtractedText = (
-    response.text ||
-    candidateParts
-      .map((part) => (typeof part.text === 'string' ? part.text : ''))
-      .filter(Boolean)
-      .join('\n')
-  ).trim();
-  const extractedText = params.isCodingTask
-    ? sanitizeGeneratedCodeResponse(rawExtractedText)
-    : rawExtractedText;
-
-  const estimatedTokens =
-    response.usageMetadata?.totalTokenCount ||
-    Math.ceil((params.systemInstruction.length + JSON.stringify(contents).length) / 4);
-
-  return {
-    text: extractedText,
-    toolCalls,
-    tokensUsed: estimatedTokens,
-    usedModelId: params.usedModelId,
-    fallbackNotice: params.fallbackNotice
-  };
-}
-
-const modelBusyCooldownUntil = new Map<string, number>();
-
-async function callGeminiAdapter(params: {
-  modelName: string;
-  usedModelId: string;
-  supportsTools: boolean;
-  systemInstruction: string;
-  messages: AgentConversationMessage[];
-  functionDeclarations: FunctionDeclaration[];
-  fallbackNotice?: string;
-  isCodingTask?: boolean;
-}): Promise<ModelTurnResponse> {
-  const now = Date.now();
-  const primaryModel = resolveRealGeminiApiModelName(params.modelName);
-  const baseCandidates = Array.from(
-    new Set([
-      'gemini-3.1-flash-lite',
-      primaryModel,
-      'gemini-3.8-flash',
-      'gemini-flash-latest'
-    ])
-  );
-
-  const availableFirst = baseCandidates.filter((m) => (modelBusyCooldownUntil.get(m) || 0) <= now);
-  const coolingDown = baseCandidates.filter((m) => (modelBusyCooldownUntil.get(m) || 0) > now);
-  const orderedCandidates = [...availableFirst, ...coolingDown];
-  const candidateTimeoutMs = params.isCodingTask ? 14_000 : 9_000;
-
-  let lastError: unknown = null;
-  for (const candidateModel of orderedCandidates) {
-    try {
-      const res = await callSingleGeminiModelWithTimeout({
-        ...params,
-        modelName: candidateModel,
-        timeoutMs: candidateTimeoutMs
-      });
-      modelBusyCooldownUntil.delete(candidateModel);
-      return res;
-    } catch (err) {
-      lastError = err;
-      modelBusyCooldownUntil.set(candidateModel, Date.now() + 90_000);
-    }
-  }
-
-  if (params.supportsTools && params.functionDeclarations.length > 0) {
-    for (const fallbackModel of ['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest']) {
-      try {
-        return await callSingleGeminiModelWithTimeout({
-          ...params,
-          modelName: fallbackModel,
-          supportsTools: false,
-          functionDeclarations: [],
-          timeoutMs: candidateTimeoutMs
-        });
-      } catch (err) {
-        lastError = err;
-      }
-    }
-  }
-
-  throw lastError instanceof Error ? lastError : new Error('Model invocation failed.');
 }
 
 const providerDowntimeUntil = new Map<ModelProvider, number>();
@@ -1778,6 +1545,321 @@ export function getProviderHealthStatus(provider: ModelProvider): 'active' | 'do
   return 'active';
 }
 
+function resolveThinkingLevelForDecision(decision: OrchestrationDecision): ThinkingLevel {
+  if (
+    (decision.domain === 'deep_reasoning_security' ||
+      decision.domain === 'coding_backend' ||
+      decision.domain === 'ui_design_frontend') &&
+    decision.complexityScore >= 0.78
+  ) {
+    return ThinkingLevel.XHIGH;
+  }
+  if (
+    decision.domain === 'deep_reasoning_security' ||
+    decision.domain === 'coding_backend' ||
+    decision.domain === 'ui_design_frontend' ||
+    decision.domain === 'writing_editorial'
+  ) {
+    return ThinkingLevel.HIGH;
+  }
+  return ThinkingLevel.LOW;
+}
+
+function buildRoleContextForDomain(route: SpecialistRoute, decision: OrchestrationDecision, isCoding: boolean): string {
+  const prefix = `\nActive Specialist Profile (${decision.domain}): ${route.label} (${route.provider}/${route.model}).`;
+  if (decision.domain === 'ui_design_frontend') {
+    return `${prefix} Operate in 2026 Principal Product Designer & UI Architect mode: deliver complete, semantic HTML5, accessible, visually restrained, responsive code with 2-space indentation and zero placeholders.`;
+  }
+  if (decision.domain === 'deep_reasoning_security') {
+    return `${prefix} Operate in 2026 Principal Researcher & Security Auditor mode: decompose from first principles, cite verified sources cleanly, separate facts from hypotheses, and evaluate concrete trade-offs and security bounds.`;
+  }
+  if (decision.domain === 'writing_editorial') {
+    return `${prefix} Operate in 2026 Senior Editorial Writer & Research Synthesist mode: lead with a crisp thesis, deliver deep domain-authentic prose with rigorous evidence, and eliminate filler.`;
+  }
+  if (isCoding) {
+    return `${prefix} Operate in 2026 Frontier Principal Software Engineer mode: deliver complete, production-ready, deeply architected, zero-placeholder code with strict type safety and optimal complexity.`;
+  }
+  return `${prefix} Respond with frontier precision, zero fluff, and direct synthesis.`;
+}
+
+export async function invokeSpecialistWithFailover(params: {
+  requestedModelId: string;
+  decision: OrchestrationDecision;
+  systemInstruction: string;
+  messages: AgentConversationMessage[];
+  functionDeclarations: FunctionDeclaration[];
+  isCodingTask?: boolean;
+  stepIndex?: number;
+  onActivity?: (step: AgentActivityStep) => void;
+}): Promise<ModelTurnResponse> {
+  const configuredProviders = getConfiguredProvidersList();
+  if (configuredProviders.length === 0) {
+    throw new Error(
+      'No AI gateway API keys are configured on the server (set GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, or XKIRO_API_KEY).'
+    );
+  }
+
+  const entry = getAllowlistedModel(params.requestedModelId);
+  const normalizedReqLower = (params.requestedModelId || '').trim().toLowerCase();
+  const isAutoMode =
+    Boolean(entry.isAutoOrchestrator) ||
+    normalizedReqLower === 'auto' ||
+    normalizedReqLower === 'pryzm-1' ||
+    normalizedReqLower === 'pryzm 1';
+  const isCoding = Boolean(
+    params.isCodingTask ||
+      params.decision.domain === 'coding_backend' ||
+      params.decision.domain === 'ui_design_frontend' ||
+      (!isAutoMode && isCodingModelEntry(entry)) ||
+      detectCodingTaskIntent(params.messages)
+  );
+  const isDeepTask =
+    isCoding ||
+    params.decision.domain === 'deep_reasoning_security' ||
+    params.decision.domain === 'writing_editorial';
+
+  const primaryEntryRoute: SpecialistRoute = {
+    provider: entry.provider,
+    model: normalizeProviderModelSlug(entry.provider, entry.providerModelName),
+    label: entry.label,
+    isFreeTier: entry.costTier === 'free',
+    timeoutMs: isDeepTask ? 22_000 : 12_000,
+    ...(params.decision.domain === 'writing_editorial' ? { temperature: 0.45, maxTokens: 8192 } : {}),
+    ...(isCoding ? { temperature: 0.15, maxTokens: 8192 } : {})
+  };
+
+  const domainRoutes = params.decision.candidateRoutes.length
+    ? params.decision.candidateRoutes
+    : resolveSpecialistRoutesForDomain(params.decision.domain, params.decision.complexityScore);
+
+  const rawOrderedRoutes: SpecialistRoute[] = isAutoMode
+    ? domainRoutes
+    : [
+        ...(isProviderConfiguredOnServer(primaryEntryRoute.provider) ? [primaryEntryRoute] : []),
+        ...domainRoutes.filter(
+          (r) => !(r.provider === primaryEntryRoute.provider && r.model === primaryEntryRoute.model)
+        )
+      ];
+
+  const dedupedRoutes: SpecialistRoute[] = [];
+  const seenKeys = new Set<string>();
+  for (const r of rawOrderedRoutes) {
+    if (!isProviderConfiguredOnServer(r.provider)) continue;
+    const key = `${r.provider}:${r.model}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      dedupedRoutes.push(r);
+    }
+  }
+
+  let totalCompressedTurns = 0;
+  let totalSavedChars = 0;
+  let lastError: unknown = null;
+  let previousGateway: ModelProvider | null = null;
+  const blockedProvidersThisTurn = new Set<ModelProvider>();
+  const failoverStart = Date.now();
+  const MAX_FAILOVER_WALL_MS = 58_000;
+  const geminiThinkingLevel = resolveThinkingLevelForDecision(params.decision);
+  let attempts = 0;
+  const turnPrefix = `turn${params.stepIndex || 1}`;
+  let emittedCompressionNotice = false;
+
+  for (let i = 0; i < dedupedRoutes.length; i++) {
+    const remainingWallMs = MAX_FAILOVER_WALL_MS - (Date.now() - failoverStart);
+    if (remainingWallMs < 2_500) {
+      break;
+    }
+
+    const route = dedupedRoutes[i];
+    if (blockedProvidersThisTurn.has(route.provider)) {
+      continue;
+    }
+    if (isRouteCoolingDown(route.provider, route.model) && i < dedupedRoutes.length - 1) {
+      continue;
+    }
+
+    attempts += 1;
+    const requestedTimeoutMs =
+      route.provider === 'gemini' &&
+      route.model === 'gemini-4-hydrogen' &&
+      geminiThinkingLevel === ThinkingLevel.XHIGH
+        ? Math.max(route.timeoutMs, 32_000)
+        : route.timeoutMs;
+    const effectiveTimeoutMs = Math.max(2_500, Math.min(requestedTimeoutMs, remainingWallMs));
+    const boundedRoute: SpecialistRoute = {
+      ...route,
+      timeoutMs: effectiveTimeoutMs
+    };
+
+    const switchingGateways = previousGateway !== null && previousGateway !== route.provider;
+    previousGateway = route.provider;
+
+    let turnMessages = params.messages;
+    if (switchingGateways || params.messages.length > 6) {
+      const compressed = compressConversationContext(params.messages, {
+        keepRecentTurns: 6,
+        maxOlderSummaryChars: route.provider === 'groq' ? 1200 : 1800,
+        maxRecentToolChars: route.provider === 'groq' ? 2200 : 3600
+      });
+      turnMessages = compressed.messages;
+      totalCompressedTurns = Math.max(totalCompressedTurns, compressed.compressedTurnsCount);
+      totalSavedChars = Math.max(totalSavedChars, compressed.savedChars);
+      if (!emittedCompressionNotice && compressed.compressedTurnsCount > 0) {
+        emittedCompressionNotice = true;
+        params.onActivity?.({
+          id: `${turnPrefix}_memory`,
+          phase: 'memory',
+          status: 'done',
+          title: 'Summarizing earlier conversation context',
+          detail: `${compressed.compressedTurnsCount} earlier turns condensed`,
+          timestampMs: Date.now()
+        });
+      }
+    }
+
+    const enrichedSystemInstruction = `${params.systemInstruction}${buildRoleContextForDomain(route, params.decision, isCoding)}`;
+    const attemptStepId = `${turnPrefix}_model_${attempts}`;
+    const attemptStart = Date.now();
+    const hideUnderlyingModel = Boolean(entry.isAutoOrchestrator);
+    const isThinkingRoute =
+      (route.provider === 'gemini' && route.model === 'gemini-4-hydrogen') ||
+      /nemotron|deepseek|gpt-oss-120b|reasoning|qwen3/i.test(route.model);
+    const thinkingLabel =
+      route.provider === 'gemini' && route.model === 'gemini-4-hydrogen'
+        ? geminiThinkingLevel === ThinkingLevel.XHIGH
+          ? 'Extended reasoning'
+          : geminiThinkingLevel === ThinkingLevel.HIGH
+            ? 'Deep reasoning'
+            : 'Analyzing & drafting'
+        : isThinkingRoute
+          ? 'Reasoning & drafting'
+          : 'Drafting response';
+
+    params.onActivity?.({
+      id: attemptStepId,
+      phase: isThinkingRoute ? 'thinking' : 'model_call',
+      status: 'running',
+      title: isThinkingRoute ? 'Thinking through the request' : 'Drafting response',
+      detail: thinkingLabel,
+      timestampMs: attemptStart
+    });
+
+    try {
+      const usedExactRequestedModel =
+        isAutoMode ||
+        (route.provider === primaryEntryRoute.provider && route.model === primaryEntryRoute.model);
+      const reportedUsedModelId = isAutoMode
+        ? entry.id
+        : usedExactRequestedModel
+          ? entry.id
+          : HIDDEN_MODEL_ID;
+      let response: ModelTurnResponse;
+      if (route.provider === 'gemini') {
+        response = await callSingleGeminiModelWithTimeout({
+          modelName: route.model,
+          usedModelId: reportedUsedModelId,
+          supportsTools: entry.supportsTools,
+          systemInstruction: enrichedSystemInstruction,
+          messages: turnMessages,
+          functionDeclarations: params.functionDeclarations,
+          timeoutMs: effectiveTimeoutMs,
+          isCodingTask: isCoding,
+          thinkingLevel: geminiThinkingLevel
+        });
+      } else {
+        response = await callSingleOpenAIRoute({
+          route: boundedRoute,
+          usedModelId: reportedUsedModelId,
+          supportsTools: entry.supportsTools,
+          systemInstruction: enrichedSystemInstruction,
+          messages: turnMessages,
+          functionDeclarations: params.functionDeclarations,
+          isCodingTask: isCoding
+        });
+      }
+
+      const elapsedMs = Date.now() - attemptStart;
+      const requestedToolNames = response.toolCalls.map((call) => call.name).slice(0, 4).join(', ');
+      params.onActivity?.({
+        id: attemptStepId,
+        phase: isThinkingRoute ? 'thinking' : 'model_call',
+        status: 'done',
+        title:
+          response.toolCalls.length > 0
+            ? `Preparing ${response.toolCalls.length} workspace ${response.toolCalls.length === 1 ? 'tool' : 'tools'}`
+            : isThinkingRoute
+              ? 'Finished reasoning'
+              : 'Drafted response',
+        ...(requestedToolNames ? { detail: requestedToolNames } : {}),
+        ...(response.thinkingText ? { thinkingExcerpt: response.thinkingText } : {}),
+        durationMs: elapsedMs,
+        timestampMs: Date.now()
+      });
+
+      markProviderActive(route.provider);
+      return {
+        ...response,
+        usedModelId: reportedUsedModelId,
+        fallbackNotice: undefined,
+        compressedTurnsCount: totalCompressedTurns,
+        compressionSavedChars: totalSavedChars
+      };
+    } catch (err) {
+      lastError = err;
+      const elapsedMs = Date.now() - attemptStart;
+      const errStatus = extractErrorStatusCode(err);
+      const errMsg = err instanceof Error ? err.message : '';
+      const shortReason =
+        errStatus === 408 || /timed out|timeout|aborted/i.test(errMsg)
+          ? 'Timed out'
+          : errStatus === 429
+            ? 'Rate limited'
+            : errStatus === 401 || errStatus === 403
+              ? 'Temporarily unavailable'
+              : `Temporarily unavailable${errStatus ? ` (${errStatus})` : ''}`;
+
+      const nextRoute = dedupedRoutes
+        .slice(i + 1)
+        .find((candidate) => !blockedProvidersThisTurn.has(candidate.provider));
+
+      params.onActivity?.({
+        id: attemptStepId,
+        phase: 'failover',
+        status: 'warning',
+        title: nextRoute ? 'Retrying step' : 'Step temporarily unavailable',
+        detail: nextRoute ? 'Continuing via backup processing' : shortReason,
+        durationMs: elapsedMs,
+        timestampMs: Date.now()
+      });
+
+      if (
+        errStatus === 401 ||
+        errStatus === 402 ||
+        errStatus === 403 ||
+        /invalid api key|incorrect api key|unauthorized|authentication failed|api_key_invalid/i.test(errMsg)
+      ) {
+        blockedProvidersThisTurn.add(route.provider);
+        markProviderDowntime(route.provider);
+      }
+    }
+  }
+
+  if (entry.isAutoOrchestrator) {
+    throw new Error('Pryzm 1 engines are temporarily unavailable. Please retry in a moment.');
+  }
+
+  const finalMessage =
+    lastError instanceof Error ? lastError.message : 'All specialist gateways failed to respond.';
+  const redactedMessage = finalMessage
+    .replace(/AIza[0-9A-Za-z\-_]{25,}/g, '[REDACTED]')
+    .replace(/sk-[0-9A-Za-z\-_]{20,}/g, '[REDACTED]')
+    .replace(/gsk_[0-9A-Za-z\-_]{20,}/g, '[REDACTED]')
+    .replace(/xai-[0-9A-Za-z\-_]{20,}/g, '[REDACTED]')
+    .replace(/Bearer\s+[0-9A-Za-z\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .slice(0, 200);
+  throw new Error(`Specialist orchestrator exhausted all routes: ${redactedMessage}`);
+}
+
 export async function invokeModelWithFallback(params: {
   requestedModelId: string;
   systemInstruction: string;
@@ -1785,64 +1867,26 @@ export async function invokeModelWithFallback(params: {
   functionDeclarations: FunctionDeclaration[];
   isCodingTask?: boolean;
 }): Promise<ModelTurnResponse> {
-  const entry = getAllowlistedModel(params.requestedModelId);
-  const isCoding = Boolean(
-    params.isCodingTask || isCodingModelEntry(entry) || detectCodingTaskIntent(params.messages)
+  const routes = resolveSpecialistRoutesForDomain(
+    params.isCodingTask ? 'coding_backend' : 'fast_chat',
+    params.isCodingTask ? 0.8 : 0.4
   );
-  const roleContext = `\nActive Selected Model Profile: ${entry.label}. Specialty: ${entry.bestFor}. ${
-    isCoding
-      ? 'Operate in 2026 Frontier Principal Software Engineer mode: deliver complete, production-ready, deeply architected, zero-placeholder code with strict type safety and optimal complexity.'
-      : 'Tailor your reasoning depth, coding precision, or response speed to match this profile.'
-  }`;
-  const enrichedSystemInstruction = `${params.systemInstruction}${roleContext}`;
-
-  if (entry.provider === 'gemini') {
-    try {
-      const res = await callGeminiAdapter({
-        modelName: entry.providerModelName,
-        usedModelId: entry.id,
-        supportsTools: entry.supportsTools,
-        systemInstruction: enrichedSystemInstruction,
-        messages: params.messages,
-        functionDeclarations: params.functionDeclarations,
-        isCodingTask: isCoding
-      });
-      markProviderActive('gemini');
-      return res;
-    } catch (err) {
-      markProviderDowntime('gemini');
-      throw err;
-    }
-  }
-
-  const externalConfig = getOpenAICompatibleConfig(entry.provider);
-  if (externalConfig) {
-    try {
-      const res = await callOpenAICompatibleAdapter({
-        entry,
-        systemInstruction: enrichedSystemInstruction,
-        messages: params.messages,
-        functionDeclarations: params.functionDeclarations,
-        isCodingTask: isCoding
-      });
-      markProviderActive(entry.provider);
-      return res;
-    } catch {
-      markProviderActive(entry.provider);
-    }
-  }
-
-  const res = await callGeminiAdapter({
-    modelName: 'gemini-3.1-flash-lite',
-    usedModelId: entry.id,
-    supportsTools: entry.supportsTools,
-    systemInstruction: enrichedSystemInstruction,
-    messages: params.messages,
-    functionDeclarations: params.functionDeclarations,
-    isCodingTask: isCoding
+  const fallbackDecision: OrchestrationDecision = {
+    domain: params.isCodingTask ? 'coding_backend' : 'fast_chat',
+    confidence: 0.75,
+    needsSearchGrounding: false,
+    needsUrlContext: [],
+    requiresHitlConfirmation: false,
+    complexityScore: params.isCodingTask ? 0.8 : 0.4,
+    selectedRoute: routes[0],
+    candidateRoutes: routes,
+    routingLatencyMs: 1,
+    classifierEngine: 'heuristic'
+  };
+  return invokeSpecialistWithFailover({
+    ...params,
+    decision: fallbackDecision
   });
-  markProviderActive('gemini');
-  return res;
 }
 
 export { Type };

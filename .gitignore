@@ -8,3 +8,4 @@ coverage
 .vercel
 server.js
 firebase-applet-config.json
+public/assets/aistudio/

@@ -29,7 +29,7 @@ interface ChatErrorBannerProps {
 }
 
 function resolveStatusGuidance(error: ChatErrorState): {
-  badgeLabel: string;
+  codeLabel: string;
   defaultTitle: string;
   defaultHint: string;
 } {
@@ -37,120 +37,108 @@ function resolveStatusGuidance(error: ChatErrorState): {
 
   if (failureKind === 'timeout' || statusCode === 408) {
     return {
-      badgeLabel: '408 Connection Timeout',
-      defaultTitle: 'Request Timed Out',
+      codeLabel: '408 Timeout',
+      defaultTitle: 'Request timed out',
       defaultHint:
-        hint ||
-        'The AI model did not respond in time. Try switching to a faster model or click Retry.'
+        hint || 'The model did not respond in time. Try switching models or retry.'
     };
   }
 
   if (failureKind === 'dns') {
     return {
-      badgeLabel: 'DNS Resolution Error',
-      defaultTitle: 'Network Host Lookup Failed',
+      codeLabel: 'DNS error',
+      defaultTitle: 'Host lookup failed',
       defaultHint:
-        hint ||
-        'The browser could not resolve the server address. Check your network, VPN, or proxy settings.'
+        hint || 'Could not resolve the server address. Check your network, VPN, or proxy settings.'
     };
   }
 
   if (failureKind === 'offline') {
     return {
-      badgeLabel: 'Network Offline',
-      defaultTitle: 'No Active Network Connection Detected',
+      codeLabel: 'Offline',
+      defaultTitle: 'No network connection',
       defaultHint:
-        hint ||
-        'Your device appears to be offline. Reconnect to the internet and retry your message.'
+        hint || 'Your device appears offline. Reconnect and retry your message.'
     };
   }
 
   if (category === 'network' || failureKind === 'unreachable' || statusCode === 0) {
     return {
-      badgeLabel: 'Network Unreachable',
-      defaultTitle: 'Service Temporarily Unreachable',
+      codeLabel: 'Network',
+      defaultTitle: 'Service unreachable',
       defaultHint:
-        hint ||
-        'A network interruption prevented your browser from reaching the workspace service. Please try again.'
+        hint || 'A network interruption prevented your browser from reaching the workspace service.'
     };
   }
 
   if (failureKind === 'validation') {
     return {
-      badgeLabel: '400 Validation Error',
-      defaultTitle: 'Invalid Request Format (400)',
+      codeLabel: '400 Validation',
+      defaultTitle: 'Invalid request format',
       defaultHint:
-        hint ||
-        'Ensure your user session is active, a valid AI model is selected, and your message is within the character limit.'
+        hint || 'Verify your session is active, a model is selected, and your prompt is within the character limit.'
     };
   }
 
   if (statusCode === 400) {
     return {
-      badgeLabel: '400 Bad Request',
-      defaultTitle: 'Invalid Chat Request (400)',
+      codeLabel: '400 Bad request',
+      defaultTitle: 'Invalid chat request',
       defaultHint:
-        hint ||
-        'Verify that your prompt is non-empty and within the 4,000-character limit.'
+        hint || 'Check that your prompt is non-empty and within the 4,000-character limit.'
     };
   }
 
   if (statusCode === 401 || statusCode === 403) {
     return {
-      badgeLabel: `${statusCode} Unauthorized`,
-      defaultTitle: `Authentication Verification Failed (${statusCode})`,
+      codeLabel: `${statusCode} Unauthorized`,
+      defaultTitle: 'Session verification failed',
       defaultHint:
-        hint ||
-        'Your session expired or could not be verified. Sign out and sign back in to refresh your session.'
+        hint || 'Your session expired or could not be verified. Sign out and sign back in.'
     };
   }
 
   if (statusCode === 429) {
     return {
-      badgeLabel: '429 Rate Limit',
-      defaultTitle: 'Model or Daily Quota Threshold Reached (429)',
+      codeLabel: '429 Rate limit',
+      defaultTitle: 'Quota threshold reached',
       defaultHint:
-        hint ||
-        'You have reached the rolling 24-hour or per-minute limit for this model. Open the Model Selector to switch to another free model.'
+        hint || 'You reached the rolling 24-hour or per-minute cap for this model. Switch to another model to continue.'
     };
   }
 
   if (statusCode >= 400 && statusCode < 500) {
     return {
-      badgeLabel: `${statusCode} Request Error`,
-      defaultTitle: `Request Rejected (${statusCode})`,
+      codeLabel: `${statusCode} Request error`,
+      defaultTitle: 'Request rejected',
       defaultHint:
-        hint ||
-        'The request could not be processed. Please review your input and try again.'
+        hint || 'The request could not be processed. Review your input and try again.'
     };
   }
 
   if (statusCode === 502 || statusCode === 503 || statusCode === 504) {
     return {
-      badgeLabel: `${statusCode} Service Busy`,
-      defaultTitle: `AI Model Temporarily Unavailable (${statusCode})`,
+      codeLabel: `${statusCode} Unavailable`,
+      defaultTitle: 'Model temporarily unavailable',
       defaultHint:
-        hint ||
-        'The selected model endpoint timed out or is temporarily busy. Try switching to another model or retry.'
+        hint || 'The selected endpoint timed out or is busy. Switch models or retry.'
     };
   }
 
   if (statusCode >= 500) {
     return {
-      badgeLabel: `${statusCode} Server Error`,
-      defaultTitle: `Workspace Execution Error (${statusCode})`,
+      codeLabel: `${statusCode} Server error`,
+      defaultTitle: 'Workspace execution error',
       defaultHint:
-        hint ||
-        'An unexpected error occurred while processing your request. Please retry or select another model.'
+        hint || 'An unexpected error occurred while processing your request. Retry or choose another model.'
     };
   }
 
   return {
-    badgeLabel: 'Connection Interrupted',
-    defaultTitle: 'Chat Connection Interrupted',
+    codeLabel: 'Interrupted',
+    defaultTitle: 'Connection interrupted',
     defaultHint:
-      hint ||
-      'Could not complete the request. Verify your network connection and try again.'
+      hint || 'Could not complete the request. Verify your connection and try again.'
   };
 }
 
@@ -170,12 +158,19 @@ export function ChatErrorBanner({ error, onDismiss, onRetry }: ChatErrorBannerPr
     !isNetwork && (error.category === '4xx' || (error.statusCode >= 400 && error.statusCode < 500));
   const guidance = resolveStatusGuidance(error);
 
-  const accentColor =
+  const pillClass =
     is5xx || isNetwork
-      ? 'var(--status-destructive)'
+      ? 'status-pill-failed'
       : is4xx
-        ? 'var(--status-write)'
-        : 'var(--status-destructive)';
+        ? 'status-pill-waiting'
+        : 'status-pill-failed';
+
+  const statusColor =
+    is5xx || isNetwork
+      ? 'var(--status-failed-text)'
+      : is4xx
+        ? 'var(--status-waiting-text)'
+        : 'var(--status-failed-text)';
 
   const IconComponent =
     error.failureKind === 'timeout' || error.statusCode === 408
@@ -194,51 +189,48 @@ export function ChatErrorBanner({ error, onDismiss, onRetry }: ChatErrorBannerPr
     <aside
       role="alert"
       aria-live="assertive"
-      className="rounded-2xl border theme-elevated p-4 shadow-xs transition-all"
-      style={{ borderColor: accentColor }}
+      className="rounded-xl border theme-surface p-4"
+      style={{ borderColor: statusColor }}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0 flex-1">
-          <div
-            className="mt-0.5 rounded-lg p-2 shrink-0 border theme-surface"
-            style={{ borderColor: accentColor, color: accentColor }}
-          >
-            <IconComponent className="h-4 w-4" />
-          </div>
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          <IconComponent
+            className="h-4 w-4 mt-0.5 shrink-0"
+            strokeWidth={1.75}
+            style={{ color: statusColor }}
+          />
 
-          <section className="space-y-1.5 min-w-0 flex-1">
-            <header className="flex flex-wrap items-center gap-2">
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold theme-text-primary">
+                {error.title || guidance.defaultTitle}
+              </h3>
               <span
-                className="inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-white"
-                style={{ backgroundColor: accentColor }}
+                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${pillClass}`}
               >
-                {guidance.badgeLabel}
+                {guidance.codeLabel}
               </span>
-            </header>
+            </div>
 
-            <h3 className="font-display text-xs font-semibold theme-text-primary">
-              {error.title || guidance.defaultTitle}
-            </h3>
-
-            <p className="text-xs theme-text-primary leading-relaxed break-words">
+            <p className="text-[13.5px] theme-text-primary leading-relaxed break-words">
               {error.message}
             </p>
 
-            <p className="text-[11px] theme-text-secondary leading-relaxed">
-              <strong className="font-semibold">Why this happened:</strong> {guidance.defaultHint}
+            <p className="text-xs theme-text-muted leading-relaxed">
+              {guidance.defaultHint}
             </p>
-          </section>
+          </div>
         </div>
 
-        <nav aria-label="Error banner actions" className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 self-end sm:self-start">
           {onRetry && (
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex items-center gap-1 rounded-lg border theme-border theme-surface px-2.5 py-1.5 text-[11px] font-medium theme-text-primary hover:opacity-80 transition-opacity"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg theme-btn-primary px-3 text-xs font-medium whitespace-nowrap"
               title="Retry last message"
             >
-              <RefreshCw className="h-3 w-3" />
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>Retry</span>
             </button>
           )}
@@ -246,12 +238,12 @@ export function ChatErrorBanner({ error, onDismiss, onRetry }: ChatErrorBannerPr
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss error banner"
-            className="inline-flex items-center gap-1 rounded-lg border theme-border theme-surface px-2.5 py-1.5 text-[11px] font-medium theme-text-secondary hover:opacity-80 transition-opacity"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border theme-border theme-elevated theme-hover px-2.5 text-xs font-medium theme-text-secondary whitespace-nowrap"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>Dismiss</span>
           </button>
-        </nav>
+        </div>
       </div>
     </aside>
   );

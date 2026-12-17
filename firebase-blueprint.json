@@ -171,6 +171,11 @@
           "description": "Optional reference to a pending confirmation action.",
           "maxLength": 128
         },
+        "activitySummary": {
+          "type": "string",
+          "description": "Optional compact serialized JSON array of AI model activity steps.",
+          "maxLength": 12000
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -350,6 +355,93 @@
         "durationMs",
         "createdAt"
       ]
+    },
+    "AgentActivityRun": {
+      "title": "AgentActivityRun",
+      "description": "Temporary working memory snapshot of live AI model reasoning, routing, failover, and tool execution steps.",
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["running", "completed", "error", "stopped"],
+          "maxLength": 16
+        },
+        "requestedModelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "activeModelId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "stepsJson": {
+          "type": "string",
+          "description": "Bounded JSON array of structured agent activity steps.",
+          "minLength": 2,
+          "maxLength": 12000
+        },
+        "thinkingSummary": {
+          "type": "string",
+          "description": "Bounded excerpt of model reasoning text.",
+          "maxLength": 4000
+        },
+        "startedAtMs": {
+          "type": "number"
+        },
+        "updatedAtMs": {
+          "type": "number"
+        },
+        "expiresAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds TTL for automatic temporary memory cleanup."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "runId",
+        "uid",
+        "chatId",
+        "status",
+        "requestedModelId",
+        "stepsJson",
+        "startedAtMs",
+        "updatedAtMs",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -364,6 +456,10 @@
     "/users/{userId}/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Messages inside a user chat thread."
+    },
+    "/users/{userId}/chats/{chatId}/activityRuns/{runId}": {
+      "schema": { "$ref": "#/entities/AgentActivityRun" },
+      "description": "Temporary working memory for live AI model activity and reasoning steps."
     },
     "/users/{userId}/connections/{providerId}": {
       "schema": { "$ref": "#/entities/EncryptedConnection" },

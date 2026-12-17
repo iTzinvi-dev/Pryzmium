@@ -12,6 +12,27 @@ export type ConnectorId =
 export type ModelProvider = 'openrouter' | 'groq' | 'xkiro' | 'gemini';
 export type CostTier = 'free' | 'low' | 'standard' | 'premium';
 export type ThemeMode = 'cream' | 'dark';
+export type TaskDomain =
+  | 'coding_backend'
+  | 'ui_design_frontend'
+  | 'deep_reasoning_security'
+  | 'writing_editorial'
+  | 'workspace_action'
+  | 'fast_chat';
+
+export interface OrchestratorMeta {
+  domain: TaskDomain;
+  provider: ModelProvider | 'pryzm';
+  model: string;
+  requestedModelId?: string;
+  latencyMs: number;
+  routingLatencyMs?: number;
+  groundedSourcesCount: number;
+  needsSearchGrounding?: boolean;
+  requiresHitlConfirmation?: boolean;
+  compressedTurnsCount?: number;
+  compressionSavedChars?: number;
+}
 
 export interface GroundingLink {
   title: string;
@@ -36,6 +57,7 @@ export interface ModelInfo {
   description: string;
   configuredOnServer: boolean;
   providerStatus?: 'active' | 'downtime';
+  isAutoOrchestrator?: boolean;
 }
 
 export interface ToolInfo {
@@ -67,6 +89,48 @@ export interface ChatSessionDoc {
   updatedAt?: unknown;
 }
 
+export type AgentActivityPhase =
+  | 'routing'
+  | 'memory'
+  | 'grounding'
+  | 'thinking'
+  | 'model_call'
+  | 'failover'
+  | 'tool_call'
+  | 'synthesizing'
+  | 'completed'
+  | 'error';
+
+export type AgentActivityStepStatus = 'running' | 'done' | 'skipped' | 'warning' | 'error';
+
+export interface AgentActivityStep {
+  id: string;
+  phase: AgentActivityPhase;
+  status: AgentActivityStepStatus;
+  title: string;
+  detail?: string;
+  provider?: ModelProvider;
+  model?: string;
+  thinkingExcerpt?: string;
+  durationMs?: number;
+  timestampMs: number;
+}
+
+export interface AgentActivityRunDoc {
+  runId: string;
+  uid: string;
+  chatId: string;
+  messageId?: string;
+  status: 'running' | 'completed' | 'error' | 'stopped';
+  requestedModelId: string;
+  activeModelId?: string;
+  steps: AgentActivityStep[];
+  thinkingSummary?: string;
+  startedAtMs: number;
+  updatedAtMs: number;
+  expiresAtMs: number;
+}
+
 export interface ChatMessageDoc {
   messageId: string;
   chatId: string;
@@ -77,6 +141,10 @@ export interface ChatMessageDoc {
   fallbackNotice?: string;
   toolTraceSummary?: string;
   pendingActionId?: string;
+  orchestratorMeta?: OrchestratorMeta;
+  activitySteps?: AgentActivityStep[];
+  thinkingSummary?: string;
+  activityRunId?: string;
   createdAt?: unknown;
 }
 

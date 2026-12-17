@@ -1,31 +1,31 @@
-import { Check, Cookie, Lock, Settings2, ShieldCheck, X } from 'lucide-react';
+import { Check, Cookie, Lock, Settings2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLegalStore } from '../../store/useLegalStore.js';
 
 const COOKIE_CATEGORIES = [
   {
     key: 'essential',
-    title: 'Strictly Necessary (Locked)',
-    badge: 'Always Active',
+    title: 'Strictly necessary',
+    badge: 'Always on',
     locked: true,
     description:
-      'Required for cryptographic session authentication, sign-in rate-limit protection, CSRF/replay verification, and storing your privacy consent state.'
+      'Required for session authentication, rate-limit protection, CSRF verification, and storing your consent state.'
   },
   {
     key: 'analytics',
-    title: 'Performance & Analytics',
+    title: 'Performance & diagnostics',
     badge: 'Optional',
     locked: false,
     description:
-      'Measures model inference latency, token throughput, and gateway reliability metrics so we can optimize multi-provider routing performance.'
+      'Measures request latency and reliability metrics to help keep workspace response times fast.'
   },
   {
     key: 'functional',
-    title: 'Functional Preferences',
+    title: 'Workspace preferences',
     badge: 'Optional',
     locked: false,
     description:
-      'Remembers workspace UI preferences including Cream/Dark theme, automatic chat scroll, compact message density, and composer keybindings.'
+      'Remembers Light/Dark theme, automatic chat scrolling, message density, and composer keybindings.'
   }
 ];
 
@@ -75,25 +75,20 @@ export function CookieConsentBanner({ hidden = false } = {}) {
   return (
     <aside
       role="region"
-      aria-label="Cookie and Privacy Consent Manager"
-      className="fixed inset-x-3 bottom-3 sm:left-auto sm:right-5 sm:bottom-5 z-40 max-w-none sm:max-w-md max-h-[80dvh] overflow-y-auto rounded-xl sm:rounded-2xl border theme-border-strong theme-elevated p-4 sm:p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-5 theme-text-primary shadow-2xl backdrop-blur-xl transition-all animate-modal-panel"
+      aria-label="Cookie and privacy preferences"
+      className="fixed inset-x-3 bottom-3 sm:left-auto sm:right-5 sm:bottom-5 z-40 max-w-none sm:max-w-md max-h-[80dvh] overflow-y-auto rounded-xl border theme-border-strong theme-elevated p-4 sm:p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-5 theme-text-primary shadow-lg animate-modal-panel"
     >
-      <div className="sm:hidden w-10 h-1.5 rounded-full theme-subtle mx-auto mb-3" aria-hidden="true" />
-      <div className="space-y-4">
+      <div className="sm:hidden w-9 h-1 rounded-full theme-subtle mx-auto mb-3" aria-hidden="true" />
+      <div className="space-y-3.5">
         <header className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div
-              className="flex h-10 w-10 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl border theme-border theme-surface"
-              style={{ color: 'var(--accent-primary)' }}
-            >
-              <Cookie className="h-4 w-4" />
-            </div>
+          <div className="flex items-start gap-2.5">
+            <Cookie className="h-4 w-4 mt-0.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
             <div>
-              <h2 className="font-display text-sm font-semibold tracking-tight theme-text-primary">
-                Cookie &amp; Storage Preferences
+              <h2 className="font-display text-sm font-semibold theme-text-primary">
+                Cookie &amp; storage preferences
               </h2>
-              <p className="font-mono text-[11px] theme-text-secondary">
-                GDPR &amp; Industrial Data Governance
+              <p className="text-[11px] theme-text-muted">
+                Privacy &amp; session storage controls
               </p>
             </div>
           </div>
@@ -103,20 +98,19 @@ export function CookieConsentBanner({ hidden = false } = {}) {
               type="button"
               onClick={closeCookieModal}
               aria-label="Close cookie preferences"
-              className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 items-center justify-center rounded-lg border theme-border theme-surface p-2 sm:p-1.5 theme-text-secondary hover:opacity-80 transition-opacity"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
             >
-              <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <X className="h-4 w-4" strokeWidth={1.75} />
             </button>
           )}
         </header>
 
         <p className="text-xs theme-text-secondary leading-relaxed">
-          We use strictly necessary storage to secure your session and enforce workspace rate
-          limits. You may opt in to functional and performance telemetry or inspect our{' '}
+          We use strictly necessary storage to secure your session and rate limits. Review our{' '}
           <button
             type="button"
             onClick={() => openLegalHub('cookies')}
-            className="font-semibold theme-text-primary underline underline-offset-2 hover:opacity-80"
+            className="font-medium theme-text-primary underline underline-offset-2"
           >
             Cookie Policy
           </button>{' '}
@@ -124,7 +118,7 @@ export function CookieConsentBanner({ hidden = false } = {}) {
           <button
             type="button"
             onClick={() => openLegalHub('privacy')}
-            className="font-semibold theme-text-primary underline underline-offset-2 hover:opacity-80"
+            className="font-medium theme-text-primary underline underline-offset-2"
           >
             Privacy Policy
           </button>
@@ -132,34 +126,23 @@ export function CookieConsentBanner({ hidden = false } = {}) {
         </p>
 
         {isManageExpanded && (
-          <div className="space-y-2.5 rounded-xl border theme-border theme-surface p-3.5">
+          <div className="border-t border-b theme-border divide-y theme-border py-1">
             {COOKIE_CATEGORIES.map((cat) => {
               const isChecked = cat.locked ? true : Boolean(draftPreferences[cat.key]);
               return (
-                <div
-                  key={cat.key}
-                  className="rounded-lg border theme-border theme-canvas p-3 space-y-1.5"
-                >
+                <div key={cat.key} className="py-3 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {cat.locked ? (
-                        <Lock
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: 'var(--accent-primary)' }}
-                        />
-                      ) : (
-                        <ShieldCheck
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: 'var(--status-read)' }}
-                        />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {cat.locked && (
+                        <Lock className="h-3.5 w-3.5 shrink-0 theme-text-muted" strokeWidth={1.75} />
                       )}
-                      <span className="text-xs font-semibold theme-text-primary truncate">
+                      <span className="text-xs font-medium theme-text-primary truncate">
                         {cat.title}
                       </span>
                     </div>
 
                     {cat.locked ? (
-                      <span className="rounded border theme-border theme-elevated px-2 py-0.5 font-mono text-[10px] font-semibold theme-text-primary">
+                      <span className="font-mono text-[11px] theme-text-muted shrink-0">
                         {cat.badge}
                       </span>
                     ) : (
@@ -169,15 +152,15 @@ export function CookieConsentBanner({ hidden = false } = {}) {
                         aria-checked={isChecked}
                         aria-label={`Toggle ${cat.title}`}
                         onClick={() => handleToggleDraft(cat.key)}
-                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
                           isChecked
                             ? 'theme-btn-primary border-transparent'
                             : 'theme-border theme-surface'
                         }`}
                       >
                         <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                            isChecked ? 'translate-x-5' : 'translate-x-1'
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-current transition-transform ${
+                            isChecked ? 'translate-x-4' : 'translate-x-0.5'
                           }`}
                         />
                       </button>
@@ -191,44 +174,43 @@ export function CookieConsentBanner({ hidden = false } = {}) {
               );
             })}
 
-            <div className="pt-1 flex justify-end">
+            <div className="pt-3 pb-1 flex justify-end">
               <button
                 type="button"
                 onClick={handleSaveCustom}
-                className="inline-flex h-12 sm:h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl sm:rounded-lg theme-btn-primary px-4 text-xs font-semibold transition-colors"
+                className="inline-flex h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3.5 text-xs font-medium"
               >
-                <Check className="h-3.5 w-3.5" />
-                <span>Save Selected Preferences</span>
+                <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Save preferences</span>
               </button>
             </div>
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-2 pt-1">
+        <div className="grid grid-cols-3 gap-2 pt-0.5">
           <button
             type="button"
             onClick={acceptAllCookies}
-            className="inline-flex h-12 sm:h-9 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-3 text-xs font-semibold transition-colors whitespace-nowrap"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3 text-xs font-medium whitespace-nowrap"
           >
-            <Check className="h-3.5 w-3.5 shrink-0" />
-            <span>Accept All</span>
+            <span>Accept all</span>
           </button>
 
           <button
             type="button"
             onClick={acceptEssentialOnly}
-            className="inline-flex h-12 sm:h-9 items-center justify-center rounded-xl border theme-border theme-surface px-3 text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap"
+            className="inline-flex h-9 items-center justify-center rounded-lg border theme-border theme-surface theme-hover px-3 text-xs font-medium theme-text-primary whitespace-nowrap"
           >
-            <span>Essential Only</span>
+            <span>Essential only</span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsManageExpanded((prev) => !prev)}
             aria-expanded={isManageExpanded}
-            className="inline-flex h-12 sm:h-9 items-center justify-center gap-1.5 rounded-xl border theme-border theme-surface px-3 text-xs font-medium theme-text-secondary hover:opacity-85 transition-opacity whitespace-nowrap"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-surface theme-hover px-3 text-xs font-medium theme-text-secondary whitespace-nowrap"
           >
-            <Settings2 className="h-3.5 w-3.5 shrink-0" />
+            <Settings2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
             <span>{isManageExpanded ? 'Hide' : 'Manage'}</span>
           </button>
         </div>

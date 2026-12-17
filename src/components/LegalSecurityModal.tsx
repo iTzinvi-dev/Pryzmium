@@ -1,4 +1,4 @@
-import { CheckCircle2, Cookie, FileCheck, Lock, LogOut, Scale, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Cookie, FileCheck, Lock, LogOut, Scale, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { LEGAL_DOCUMENTS } from '../data/legalDocuments.js';
 
@@ -57,10 +57,10 @@ export function LegalSecurityModal({
       aria-modal="true"
       aria-labelledby="legal-policy-modal-title"
     >
-      <header className="shrink-0 z-30 p-4 pt-[calc(0.75rem+env(safe-area-inset-top))] border-b theme-border theme-surface flex items-center justify-between gap-3">
+      <header className="shrink-0 z-30 px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))] border-b theme-border theme-surface flex items-center justify-between gap-3">
         <nav
           aria-label="Policy sections"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar snap-x min-w-0 flex-1"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1"
         >
           {(
             [
@@ -77,13 +77,13 @@ export function LegalSecurityModal({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`snap-start inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isSelected
-                    ? 'theme-btn-primary border-transparent font-semibold'
-                    : 'theme-border theme-elevated theme-text-secondary hover:opacity-85'
+                    ? 'theme-btn-primary border-transparent'
+                    : 'theme-border theme-elevated theme-text-secondary theme-hover'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                 <span>{tab.label}</span>
               </button>
             );
@@ -95,97 +95,81 @@ export function LegalSecurityModal({
             type="button"
             onClick={onClose}
             aria-label="Close legal and privacy modal"
-            className="shrink-0 inline-flex items-center justify-center px-3 py-1.5 min-h-[40px] rounded-lg border theme-border theme-elevated text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap"
+            className="shrink-0 inline-flex h-9 items-center justify-center gap-1.5 px-3 rounded-lg border theme-border theme-elevated theme-hover text-xs font-medium theme-text-primary whitespace-nowrap"
           >
-            <span>✕ Close</span>
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>Close</span>
           </button>
         )}
       </header>
 
-      <section className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-3xl space-y-4 text-sm sm:text-base leading-relaxed theme-text-secondary pb-6">
-          <div className="rounded-2xl border theme-border theme-elevated p-4 sm:p-6 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono theme-text-muted">
-              <span style={{ color: 'var(--accent-primary)' }}>
-                {isReviewMode
-                  ? 'Mandatory International Compliance Policy'
-                  : 'One-Time Mandatory Onboarding Acceptance'}
-              </span>
-              <span>
-                Version {activeDocument.version} &middot; {activeDocument.effectiveDate}
-              </span>
-            </div>
+      <section className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 sm:py-8">
+        <article className="mx-auto max-w-3xl space-y-6 pb-8">
+          <header className="space-y-2 border-b theme-border pb-6">
+            <p className="text-xs font-mono theme-text-muted">
+              {isReviewMode ? 'Compliance policy' : 'Onboarding agreement'} · Version{' '}
+              {activeDocument.version} · {activeDocument.effectiveDate}
+            </p>
             <h2
               id="legal-policy-modal-title"
-              className="font-display text-xl sm:text-2xl font-bold theme-text-primary"
+              className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em] theme-text-primary"
             >
               {activeDocument.title}
             </h2>
             <p className="text-xs sm:text-sm theme-text-secondary leading-relaxed">
-              Written in clear language: what data we collect, why we collect it, retention schedules, cookie safety controls, and workspace operational rules.
+              Summary of what data is collected, retention windows, cookie controls, and workspace usage rules.
             </p>
-          </div>
+          </header>
 
-          <div className="rounded-2xl border theme-border theme-elevated p-4 sm:p-6 space-y-3">
-            <h3
-              className="font-mono text-xs font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--accent-primary)' }}
-            >
-              Executive Summary (TL;DR)
-            </h3>
-            <ul className="space-y-2 text-sm sm:text-base theme-text-secondary leading-relaxed">
+          <section className="rounded-xl border theme-border theme-surface p-5 space-y-3">
+            <h3 className="text-xs font-semibold theme-text-primary">Summary</h3>
+            <ul className="space-y-2 text-sm theme-text-secondary leading-relaxed list-disc pl-4">
               {activeDocument.summary.map((item: string, idx: number) => (
-                <li key={idx} className="flex items-start gap-2.5">
-                  <span
-                    className="mt-2 h-1.5 w-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: 'var(--accent-primary)' }}
-                    aria-hidden="true"
-                  />
-                  <span>{item}</span>
-                </li>
+                <li key={idx}>{item}</li>
               ))}
             </ul>
-          </div>
+          </section>
 
-          <div className="space-y-4">
+          <div className="divide-y theme-border">
             {activeDocument.sections.map(
               (sec: { id: string; heading: string; content: string[] }) => (
-                <article
-                  key={sec.id}
-                  className="rounded-2xl border theme-border theme-elevated p-4 sm:p-6 space-y-3"
-                >
-                  <h4 className="font-display text-base sm:text-lg font-semibold theme-text-primary">
+                <section key={sec.id} className="py-6 first:pt-2 space-y-3">
+                  <h4 className="font-display text-base font-semibold theme-text-primary">
                     {sec.heading}
                   </h4>
-                  <div className="space-y-3 text-sm sm:text-base leading-relaxed theme-text-secondary">
+                  <div className="space-y-3 text-sm leading-relaxed theme-text-secondary">
                     {sec.content.map((p: string, pIdx: number) => (
                       <p key={pIdx}>{p}</p>
                     ))}
                   </div>
-                </article>
+                </section>
               )
             )}
           </div>
-        </div>
+        </article>
       </section>
 
-      <footer className="shrink-0 border-t theme-border theme-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
+      <footer className="shrink-0 border-t theme-border theme-surface px-4 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
         <div className="mx-auto max-w-3xl space-y-3">
           {isReviewMode ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs theme-text-secondary">
-                <Lock className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--status-read)' }} />
+                <Lock
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--status-read)' }}
+                  strokeWidth={1.75}
+                />
                 <span>
-                  Your account consent is active. You can manage or delete your workspace data anytime in Profile.
+                  Your account consent is active. Manage or delete workspace data anytime in Profile.
                 </span>
               </div>
               {onClose && (
                 <button
                   type="button"
                   onClick={onClose}
-                  className="inline-flex h-11 sm:h-9 w-full sm:w-auto items-center justify-center rounded-xl theme-btn-primary px-4 text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 w-full sm:w-auto items-center justify-center rounded-lg theme-btn-primary px-4 text-xs font-medium whitespace-nowrap shrink-0"
                 >
-                  Close Policy View
+                  Close
                 </button>
               )}
             </div>
@@ -197,10 +181,11 @@ export function LegalSecurityModal({
                     type="checkbox"
                     checked={checkedCookies}
                     onChange={(e) => setCheckedCookies(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded accent-[var(--accent-primary)] shrink-0"
+                    className="mt-0.5 h-4 w-4 rounded shrink-0"
+                    style={{ accentColor: 'var(--accent-primary)' }}
                   />
                   <span>
-                    I have read and accept the <strong>Cookie Policy &amp; Safety Terms</strong> (strictly necessary session, preference, and local search history storage only).
+                    I accept the <strong className="font-medium">Cookie Policy &amp; Safety Terms</strong> (strictly necessary session, preference, and local history storage).
                   </span>
                 </label>
                 <label className="flex items-start gap-2.5 text-xs theme-text-primary cursor-pointer select-none">
@@ -208,10 +193,12 @@ export function LegalSecurityModal({
                     type="checkbox"
                     checked={checkedAgreement}
                     onChange={(e) => setCheckedAgreement(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded accent-[var(--accent-primary)] shrink-0"
+                    className="mt-0.5 h-4 w-4 rounded shrink-0"
+                    style={{ accentColor: 'var(--accent-primary)' }}
                   />
                   <span>
-                    I confirm I am at least 13 years old (and 18+ or have parent/guardian consent) and accept the <strong>Privacy Policy, Terms of Service &amp; Safety Rules</strong>.
+                    I confirm I am at least 13 years old (and 18+ or have parent/guardian consent) and accept the{' '}
+                    <strong className="font-medium">Privacy Policy, Terms of Service &amp; Safety Rules</strong>.
                   </span>
                 </label>
               </div>
@@ -221,11 +208,12 @@ export function LegalSecurityModal({
                   <button
                     type="button"
                     onClick={onDeclineAndSignOut}
-                    className="inline-flex h-11 sm:h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border theme-border theme-elevated px-3.5 text-xs font-medium theme-text-secondary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                    className="inline-flex h-10 sm:h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3.5 text-xs font-medium theme-text-secondary whitespace-nowrap shrink-0"
                   >
                     <LogOut
                       className="h-3.5 w-3.5 shrink-0"
                       style={{ color: 'var(--status-destructive)' }}
+                      strokeWidth={1.75}
                     />
                     <span>Decline</span>
                   </button>
@@ -241,9 +229,9 @@ export function LegalSecurityModal({
                         setCheckedCookies(true);
                         setCheckedAgreement(true);
                       }}
-                      className="inline-flex h-11 sm:h-9 items-center justify-center rounded-xl border theme-border theme-elevated px-3.5 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                      className="inline-flex h-10 sm:h-9 items-center justify-center rounded-lg border theme-border theme-elevated theme-hover px-3.5 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
                     >
-                      Check All Policies
+                      Select all
                     </button>
                   )}
 
@@ -251,10 +239,10 @@ export function LegalSecurityModal({
                     type="button"
                     disabled={!canProceed}
                     onClick={onAcceptAll}
-                    className="inline-flex h-11 sm:h-9 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-semibold transition-opacity disabled:opacity-40 whitespace-nowrap shrink-0"
+                    className="inline-flex h-10 sm:h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-4 text-xs font-medium disabled:opacity-40 whitespace-nowrap shrink-0"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                    <span>Accept Policies &amp; Continue</span>
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>Accept &amp; continue</span>
                   </button>
                 </div>
               </div>

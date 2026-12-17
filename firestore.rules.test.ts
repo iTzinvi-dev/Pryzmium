@@ -35,6 +35,17 @@ function verifyDirtyDozenAssertions() {
     {
       name: '8. Secure list queries check resource.data.uid',
       pass: rules.includes('allow list: if isVerifiedOwner(userId)\n          && existing().uid == request.auth.uid;')
+    },
+    {
+      name: '9. ActivityRuns locks terminal states and enforces owner-scoped list',
+      pass:
+        rules.includes('match /activityRuns/{runId}') &&
+        rules.includes("existing().status == 'running'") &&
+        rules.includes('incoming().requestedModelId == existing().requestedModelId')
+    },
+    {
+      name: '10. ChatMessage optional activitySummary enforces string type and 12000 char cap',
+      pass: rules.includes("(!('activitySummary' in data) || (data.activitySummary is string && data.activitySummary.size() <= 12000))")
     }
   ];
 

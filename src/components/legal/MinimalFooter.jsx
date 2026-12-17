@@ -1,4 +1,3 @@
-import { Cookie, ShieldCheck } from 'lucide-react';
 import { useLegalStore } from '../../store/useLegalStore.js';
 
 export function MinimalFooter({ onOpenLegalTab = undefined, visible = false } = {}) {
@@ -19,25 +18,15 @@ export function MinimalFooter({ onOpenLegalTab = undefined, visible = false } = 
 
   return (
     <footer
-      aria-label="Legal and Trust Center Quick Links"
-      className="relative w-full py-4 mt-auto border-t theme-border theme-surface px-4 text-[11px] theme-text-secondary print:hidden"
+      aria-label="Legal links"
+      className="relative w-full py-3.5 mt-auto border-t theme-border theme-surface px-4 text-[11px] theme-text-secondary print:hidden"
     >
       <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-mono text-[10px] theme-text-muted">
-          <ShieldCheck
-            className="h-3.5 w-3.5 shrink-0"
-            style={{ color: 'var(--accent-primary)' }}
-          />
-          <span>
-            Pryzmium AI outputs may be inaccurate. Verify critical actions &middot; Policy{' '}
-            {agreedToTermsVersion}
-          </span>
-        </div>
+        <p className="font-mono text-[11px] theme-text-muted">
+          Verify important outputs · Policy {agreedToTermsVersion}
+        </p>
 
-        <nav
-          aria-label="Legal center links"
-          className="flex flex-wrap items-center gap-2 font-mono text-[11px]"
-        >
+        <nav aria-label="Legal center links" className="flex flex-wrap items-center gap-3 text-xs">
           <button
             type="button"
             onClick={() => handleOpenTab('terms')}
@@ -45,9 +34,6 @@ export function MinimalFooter({ onOpenLegalTab = undefined, visible = false } = 
           >
             Terms
           </button>
-          <span className="theme-text-muted" aria-hidden="true">
-            &middot;
-          </span>
           <button
             type="button"
             onClick={() => handleOpenTab('privacy')}
@@ -55,9 +41,6 @@ export function MinimalFooter({ onOpenLegalTab = undefined, visible = false } = 
           >
             Privacy
           </button>
-          <span className="theme-text-muted" aria-hidden="true">
-            &middot;
-          </span>
           <button
             type="button"
             onClick={() => handleOpenTab('cookies')}
@@ -65,9 +48,6 @@ export function MinimalFooter({ onOpenLegalTab = undefined, visible = false } = 
           >
             Cookies
           </button>
-          <span className="theme-text-muted" aria-hidden="true">
-            &middot;
-          </span>
           <button
             type="button"
             onClick={() => handleOpenTab('safety')}
@@ -75,19 +55,12 @@ export function MinimalFooter({ onOpenLegalTab = undefined, visible = false } = 
           >
             Safety
           </button>
-          <span className="theme-text-muted" aria-hidden="true">
-            &middot;
-          </span>
           <button
             type="button"
             onClick={openCookieModal}
-            className="inline-flex items-center gap-1 font-semibold theme-text-primary hover:opacity-85 transition-opacity"
+            className="font-medium theme-text-primary hover:underline underline-offset-2"
           >
-            <Cookie
-              className="h-3 w-3 shrink-0"
-              style={{ color: 'var(--accent-primary)' }}
-            />
-            <span>Cookie Settings</span>
+            Cookie settings
           </button>
         </nav>
       </div>

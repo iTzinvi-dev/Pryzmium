@@ -1,6 +1,5 @@
 import {
   ArrowLeft,
-  BookOpen,
   CheckCircle2,
   ChevronRight,
   Cookie,
@@ -12,7 +11,6 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   X
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -22,15 +20,15 @@ import { useLegalStore } from '../../store/useLegalStore.js';
 function getTabIcon(tabId) {
   switch (tabId) {
     case 'terms':
-      return <Scale className="h-4 w-4 shrink-0" />;
+      return <Scale className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
     case 'privacy':
-      return <Lock className="h-4 w-4 shrink-0" />;
+      return <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
     case 'cookies':
-      return <Cookie className="h-4 w-4 shrink-0" />;
+      return <Cookie className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
     case 'safety':
-      return <ShieldCheck className="h-4 w-4 shrink-0" />;
+      return <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
     default:
-      return <FileText className="h-4 w-4 shrink-0" />;
+      return <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
   }
 }
 
@@ -183,14 +181,14 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
       } w-full flex flex-col overflow-x-hidden theme-canvas theme-text-primary`}
       role="dialog"
       aria-modal="true"
-      aria-label="Legal and Trust Center"
+      aria-label="Legal and trust center"
     >
-      <header className="shrink-0 z-30 border-b theme-border theme-surface p-4 pt-[calc(0.75rem+env(safe-area-inset-top))] print:hidden">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3">
+      <header className="shrink-0 z-30 border-b theme-border theme-surface px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))] print:hidden">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <nav
-              aria-label="Legal Document Tabs"
-              className="flex items-center gap-2 overflow-x-auto no-scrollbar snap-x min-w-0 flex-1"
+              aria-label="Legal documents"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1"
             >
               {LEGAL_TABS.map((tab) => {
                 const isSelected = activeTab === tab.id;
@@ -208,24 +206,18 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`snap-start inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                       isSelected
-                        ? 'theme-btn-primary border-transparent font-semibold'
-                        : 'theme-border theme-elevated theme-text-secondary hover:opacity-85'
+                        ? 'theme-btn-primary border-transparent'
+                        : 'theme-border theme-elevated theme-text-secondary theme-hover'
                     }`}
                   >
                     {getTabIcon(tab.id)}
                     <span className="sm:hidden">{shortLabel}</span>
                     <span className="hidden sm:inline">{tab.label}</span>
                     {searchQuery.trim() ? (
-                      <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                          isSelected
-                            ? 'bg-black/15 text-current'
-                            : 'theme-surface theme-text-primary'
-                        }`}
-                      >
-                        {matchCount}
+                      <span className="font-mono text-[10px] opacity-80">
+                        ({matchCount})
                       </span>
                     ) : null}
                   </button>
@@ -236,64 +228,67 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
             <button
               type="button"
               onClick={handleReturnHome}
-              aria-label="Close Legal and Trust Center"
-              className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[40px] rounded-lg border theme-border theme-elevated text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap"
+              aria-label="Close legal center"
+              className="shrink-0 inline-flex h-9 items-center justify-center gap-1.5 px-3 rounded-lg border theme-border theme-elevated theme-hover text-xs font-medium theme-text-primary whitespace-nowrap"
             >
-              <span>✕ Close</span>
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Close</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen((prev) => !prev)}
                 aria-label="Open table of contents"
-                className="inline-flex lg:hidden h-10 items-center gap-1.5 rounded-lg border theme-border theme-elevated px-3 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity shrink-0"
+                className="inline-flex lg:hidden h-9 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary shrink-0"
               >
-                {mobileDrawerOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-                <span>Clauses ({filteredSections.length})</span>
+                {mobileDrawerOpen ? (
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Menu className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+                <span>Sections ({filteredSections.length})</span>
               </button>
 
-              <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-2 text-xs min-w-0">
+              <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-1.5 text-xs min-w-0">
                 <button
                   type="button"
                   onClick={handleReturnHome}
-                  className="inline-flex items-center gap-1.5 font-medium theme-text-secondary hover:opacity-85 transition-opacity shrink-0"
+                  className="inline-flex items-center gap-1 font-medium theme-text-secondary hover:theme-text-primary transition-colors shrink-0"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-                  <span>App Home</span>
+                  <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>Workspace</span>
                 </button>
-                <ChevronRight className="h-3.5 w-3.5 theme-text-muted shrink-0" />
-                <span className="font-semibold theme-text-primary truncate">
-                  Legal &amp; Trust Center
-                </span>
-                <ChevronRight className="h-3.5 w-3.5 theme-text-muted shrink-0" />
-                <span className="font-mono text-xs theme-text-secondary truncate">
+                <ChevronRight className="h-3.5 w-3.5 theme-text-muted shrink-0" strokeWidth={1.75} />
+                <span className="theme-text-secondary truncate">Legal center</span>
+                <ChevronRight className="h-3.5 w-3.5 theme-text-muted shrink-0" strokeWidth={1.75} />
+                <span className="font-medium theme-text-primary truncate">
                   {activeDocument.title}
                 </span>
               </nav>
             </div>
 
             <div className="flex flex-1 sm:flex-initial items-center justify-end gap-2 min-w-[200px]">
-              <div className="flex flex-1 sm:w-64 items-center gap-2 rounded-lg border theme-border theme-elevated px-3 h-10">
-                <Search className="h-3.5 w-3.5 shrink-0 theme-text-muted" />
+              <div className="flex flex-1 sm:w-56 items-center gap-2 rounded-lg border theme-border theme-elevated px-3 h-9">
+                <Search className="h-3.5 w-3.5 shrink-0 theme-text-muted" strokeWidth={1.75} />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter clauses or keywords…"
-                  aria-label="Search across legal documents"
-                  className="w-full bg-transparent text-base md:text-xs theme-text-primary placeholder:opacity-60 focus:outline-none"
+                  placeholder="Search"
+                  aria-label="Search legal documents"
+                  className="w-full bg-transparent text-base md:text-xs theme-text-primary placeholder:theme-text-muted focus:outline-none"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear search query"
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded theme-text-muted hover:opacity-85"
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded theme-text-muted hover:theme-text-primary"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                 )}
               </div>
@@ -301,10 +296,10 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border theme-border theme-elevated px-3 text-xs font-semibold theme-text-primary hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0"
               >
-                <Printer className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                <span className="hidden sm:inline">Print / Save as PDF</span>
+                <Printer className="h-3.5 w-3.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                <span className="hidden sm:inline">Print</span>
               </button>
             </div>
           </div>
@@ -313,38 +308,38 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
 
       {mobileDrawerOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/65 backdrop-blur-xs"
+          className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/55 backdrop-blur-xs"
           onClick={() => setMobileDrawerOpen(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Legal Document Table of Contents"
+          aria-label="Table of contents"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl max-h-[85dvh] overflow-y-auto border-t theme-border theme-surface p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] theme-text-primary shadow-2xl animate-modal-panel space-y-5"
+            className="w-full rounded-t-xl max-h-[85dvh] overflow-y-auto border-t theme-border theme-surface p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] theme-text-primary animate-modal-panel space-y-4"
           >
-            <div className="w-10 h-1.5 rounded-full theme-subtle mx-auto" aria-hidden="true" />
+            <div className="w-9 h-1 rounded-full theme-subtle mx-auto" aria-hidden="true" />
 
             <div className="flex items-center justify-between border-b theme-border pb-3">
               <div>
-                <h2 className="font-display text-base font-semibold theme-text-primary">
-                  Document Navigation &amp; Clauses
+                <h2 className="font-display text-sm font-semibold theme-text-primary">
+                  Sections
                 </h2>
                 <p className="font-mono text-[11px] theme-text-muted">
-                  {activeDocument.title} ({filteredSections.length} sections)
+                  {activeDocument.title} ({filteredSections.length})
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
-                aria-label="Close table of contents sheet"
-                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border theme-border theme-elevated theme-text-primary"
+                aria-label="Close table of contents"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border theme-border theme-elevated theme-text-primary"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
             </div>
 
-            <ol className="space-y-1.5">
+            <ol className="space-y-1">
               {filteredSections.map((sec) => {
                 const isActive = activeSectionId === sec.id;
                 return (
@@ -352,10 +347,10 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                     <button
                       type="button"
                       onClick={() => handleScrollToSection(sec.id)}
-                      className={`w-full min-h-[48px] flex items-center rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors ${
+                      className={`w-full min-h-[42px] flex items-center rounded-lg px-3 py-2 text-left text-xs transition-colors ${
                         isActive
-                          ? 'theme-border-strong theme-elevated font-semibold theme-text-primary'
-                          : 'theme-border theme-canvas theme-text-secondary hover:opacity-85'
+                          ? 'theme-elevated font-medium theme-text-primary border theme-border'
+                          : 'theme-text-secondary theme-hover'
                       }`}
                     >
                       <span className="line-clamp-1">{sec.heading}</span>
@@ -365,35 +360,33 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
               })}
             </ol>
 
-            <div className="border-t theme-border pt-4 flex flex-col gap-2.5">
+            <div className="border-t theme-border pt-3">
               <button
                 type="button"
                 onClick={() => {
                   setMobileDrawerOpen(false);
                   openCookieModal();
                 }}
-                className="w-full h-12 inline-flex items-center justify-center gap-2 rounded-xl theme-btn-primary px-4 text-xs font-semibold"
+                className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg theme-btn-primary px-4 text-xs font-medium"
               >
-                <Cookie className="h-4 w-4 shrink-0" />
-                <span>Configure Cookie Preferences</span>
+                <Cookie className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>Cookie preferences</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-6 scroll-smooth">
-        <div className="mx-auto grid max-w-7xl grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 pb-[calc(2.5rem+env(safe-area-inset-bottom))]">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 sm:py-8 scroll-smooth">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 lg:grid-cols-12 gap-8 pb-[calc(2.5rem+env(safe-area-inset-bottom))]">
           <aside
-            aria-label="Legal Document Navigation and Table of Contents"
+            aria-label="Document navigation"
             className="hidden lg:block lg:col-span-4 xl:col-span-3 print:hidden"
           >
-            <div className="lg:sticky lg:top-6 space-y-6 rounded-2xl border theme-border theme-surface p-5">
-              <div className="space-y-2">
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider theme-text-muted">
-                  Document Switcher
-                </p>
-                <nav className="flex flex-col gap-1.5" aria-label="Legal Documents">
+            <div className="lg:sticky lg:top-6 space-y-5">
+              <div className="space-y-1.5">
+                <p className="px-2.5 text-xs font-medium theme-text-muted">Documents</p>
+                <nav className="flex flex-col gap-0.5" aria-label="Legal documents">
                   {LEGAL_TABS.map((tab) => {
                     const isSelected = activeTab === tab.id;
                     const matchCount = crossDocMatches[tab.id] || 0;
@@ -402,24 +395,18 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                         key={tab.id}
                         type="button"
                         onClick={() => setActiveTab(tab.id)}
-                        className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-xs font-medium transition-all ${
+                        className={`flex h-9 items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs transition-colors ${
                           isSelected
-                            ? 'theme-btn-primary font-semibold shadow-2xs'
-                            : 'border border-transparent theme-text-secondary hover:opacity-85'
+                            ? 'theme-surface font-medium theme-text-primary border theme-border'
+                            : 'border border-transparent theme-text-secondary theme-hover'
                         }`}
                       >
-                        <span className="flex items-center gap-2.5 truncate">
+                        <span className="flex items-center gap-2 truncate">
                           {getTabIcon(tab.id)}
                           <span className="truncate">{tab.label}</span>
                         </span>
                         {searchQuery.trim() ? (
-                          <span
-                            className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${
-                              isSelected
-                                ? 'border-transparent bg-black/15 text-current'
-                                : 'theme-border theme-elevated theme-text-primary'
-                            }`}
-                          >
+                          <span className="font-mono text-[10px] theme-text-muted">
                             {matchCount}
                           </span>
                         ) : null}
@@ -429,22 +416,18 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                 </nav>
               </div>
 
-              <div className="border-t theme-border pt-5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <p className="font-mono text-[11px] font-semibold uppercase tracking-wider theme-text-muted">
-                    On-Page Clauses
-                  </p>
-                  <span className="font-mono text-[10px] theme-text-muted">
-                    {filteredSections.length} sections
+              <div className="border-t theme-border pt-4 space-y-1.5">
+                <div className="flex items-center justify-between px-2.5">
+                  <p className="text-xs font-medium theme-text-muted">On this page</p>
+                  <span className="font-mono text-[11px] theme-text-muted tabular-nums">
+                    {filteredSections.length}
                   </span>
                 </div>
 
                 {filteredSections.length === 0 ? (
-                  <p className="text-xs theme-text-muted py-2">
-                    No matching sections in this document.
-                  </p>
+                  <p className="px-2.5 text-xs theme-text-muted py-1">No matching sections.</p>
                 ) : (
-                  <ol className="space-y-1 border-l theme-border">
+                  <ol className="space-y-0.5">
                     {filteredSections.map((sec) => {
                       const isActive = activeSectionId === sec.id;
                       return (
@@ -452,14 +435,11 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                           <button
                             type="button"
                             onClick={() => handleScrollToSection(sec.id)}
-                            className={`w-full border-l-2 py-2 pl-3 pr-2 text-left text-xs transition-all ${
+                            className={`w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                               isActive
-                                ? 'theme-elevated font-semibold theme-text-primary'
-                                : 'border-transparent theme-text-secondary hover:opacity-85'
+                                ? 'theme-surface font-medium theme-text-primary'
+                                : 'theme-text-secondary theme-hover'
                             }`}
-                            style={{
-                              borderLeftColor: isActive ? 'var(--accent-primary)' : 'transparent'
-                            }}
                           >
                             <span className="line-clamp-1">{sec.heading}</span>
                           </button>
@@ -470,45 +450,43 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                 )}
               </div>
 
-              <div className="border-t theme-border pt-4 space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] font-mono theme-text-secondary">
-                  <span>Agreed Version</span>
-                  <span className="rounded border theme-border theme-elevated px-2 py-0.5 theme-text-primary">
+              <div className="border-t theme-border pt-4 space-y-2.5 px-2.5">
+                <div className="flex items-center justify-between text-xs theme-text-secondary">
+                  <span>Agreed version</span>
+                  <span className="font-mono text-[11px] theme-text-primary">
                     {agreedToTermsVersion}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={openCookieModal}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border theme-border theme-elevated px-3 py-2 text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity"
+                  className="w-full h-9 inline-flex items-center justify-center gap-2 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary"
                 >
-                  <Cookie className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                  <span>Configure Cookie Preferences</span>
+                  <Cookie className="h-3.5 w-3.5 shrink-0 theme-text-secondary" strokeWidth={1.75} />
+                  <span>Cookie preferences</span>
                 </button>
               </div>
             </div>
           </aside>
 
           <main className="lg:col-span-8 xl:col-span-9">
-            <article className="mx-auto max-w-3xl space-y-4 sm:space-y-6 text-sm sm:text-base leading-relaxed theme-text-secondary pb-16">
-              <header className="space-y-4 border-b theme-border pb-6">
+            <article className="mx-auto max-w-3xl space-y-6 pb-16">
+              <header className="space-y-3 border-b theme-border pb-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="inline-flex flex-wrap items-center gap-2 text-xs font-mono theme-text-secondary">
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border theme-border theme-elevated px-3 py-1 font-semibold theme-text-primary">
-                      <BookOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                      <span>Version {activeDocument.version}</span>
-                    </span>
-                    <span className="rounded-lg border theme-border theme-surface px-3 py-1 theme-text-secondary">
-                      Last Updated: {activeDocument.effectiveDate}
-                    </span>
-                  </div>
+                  <p className="text-xs font-mono theme-text-muted tabular-nums">
+                    Version {activeDocument.version} · Updated {activeDocument.effectiveDate}
+                  </p>
 
                   <button
                     type="button"
                     onClick={handleAcknowledgeVersion}
-                    className="inline-flex h-11 sm:h-9 items-center gap-1.5 rounded-xl sm:rounded-lg border theme-border theme-elevated px-3.5 font-mono text-xs font-medium theme-text-primary hover:opacity-85 transition-opacity print:hidden"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 font-mono text-[11px] font-medium theme-text-primary print:hidden"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--status-read)' }} />
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: 'var(--status-read)' }}
+                      strokeWidth={1.75}
+                    />
                     <span>
                       {acknowledgedNotice
                         ? `Recorded ${activeDocument.version}`
@@ -517,79 +495,56 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                   </button>
                 </div>
 
-                <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight theme-text-primary">
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.02em] theme-text-primary">
                   {activeDocument.title}
                 </h1>
 
-                <p className="text-sm sm:text-base theme-text-secondary leading-relaxed">
-                  Industrial Governance &amp; Compliance Architecture for Pryzmium AI Workspace.
-                  Please review the plain-English summary and binding operational clauses below.
+                <p className="text-sm theme-text-secondary leading-relaxed">
+                  Plain-language overview and binding operational clauses for Pryzmium Workspace.
                 </p>
               </header>
 
               <section
-                aria-label="Executive Plain-English Summary"
-                className="rounded-2xl border theme-border theme-elevated p-4 sm:p-6 space-y-3.5"
+                aria-label="Summary"
+                className="rounded-xl border theme-border theme-surface p-5 space-y-3"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    className="flex items-center gap-2 text-xs font-mono font-semibold uppercase tracking-wider"
-                    style={{ color: 'var(--accent-primary)' }}
-                  >
-                    <Sparkles className="h-4 w-4 shrink-0" />
-                    <span>Human-Readable Summary (TL;DR)</span>
-                  </div>
-                  <span className="font-mono text-[11px] theme-text-muted">
-                    Plain-English Overview
-                  </span>
-                </div>
-
-                <ul className="space-y-2.5 text-sm sm:text-base theme-text-secondary leading-relaxed">
+                <h2 className="text-xs font-semibold theme-text-primary">Summary</h2>
+                <ul className="space-y-2 text-sm theme-text-secondary leading-relaxed list-disc pl-4">
                   {activeDocument.summary.map((point, index) => (
-                    <li key={index} className="flex items-start gap-2.5">
-                      <span
-                        className="mt-2 h-1.5 w-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: 'var(--accent-primary)' }}
-                        aria-hidden="true"
-                      />
-                      <span>{renderHighlightedText(point, searchQuery)}</span>
-                    </li>
+                    <li key={index}>{renderHighlightedText(point, searchQuery)}</li>
                   ))}
                 </ul>
               </section>
 
               {filteredSections.length === 0 ? (
-                <section className="rounded-2xl border theme-border theme-elevated p-6 sm:p-8 text-center space-y-3">
-                  <ShieldAlert
-                    className="mx-auto h-6 w-6"
-                    style={{ color: 'var(--accent-primary)' }}
-                  />
-                  <h2 className="font-display text-base font-semibold theme-text-primary">
+                <section className="rounded-xl border theme-border theme-elevated p-8 text-center space-y-2.5">
+                  <ShieldAlert className="mx-auto h-5 w-5 theme-text-muted" strokeWidth={1.75} />
+                  <h2 className="text-sm font-semibold theme-text-primary">
                     No clauses matched &ldquo;{searchQuery}&rdquo;
                   </h2>
                   <p className="text-xs theme-text-secondary">
-                    Try clearing the filter or switching to another document tab above.
+                    Clear your search or switch to another document tab.
                   </p>
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="inline-flex h-12 sm:h-9 items-center justify-center rounded-xl sm:rounded-lg theme-btn-primary px-4 text-xs font-semibold"
+                    className="inline-flex h-9 items-center justify-center rounded-lg theme-btn-primary px-4 text-xs font-medium"
                   >
-                    Reset Filter
+                    Reset search
                   </button>
                 </section>
               ) : (
-                <div className="space-y-4 sm:space-y-6">
+                <div className="divide-y theme-border">
                   {filteredSections.map((section) => (
                     <section
                       key={section.id}
                       id={section.id}
-                      className="scroll-mt-28 rounded-2xl border theme-border theme-elevated p-4 sm:p-6 md:p-7 space-y-4 transition-colors"
+                      className="scroll-mt-28 py-6 first:pt-2 space-y-3"
                     >
-                      <h2 className="font-display text-lg sm:text-xl font-semibold theme-text-primary">
+                      <h2 className="font-display text-base sm:text-lg font-semibold theme-text-primary">
                         {renderHighlightedText(section.heading, searchQuery)}
                       </h2>
-                      <div className="theme-text-secondary leading-relaxed space-y-4 text-sm sm:text-base">
+                      <div className="theme-text-secondary leading-relaxed space-y-3 text-sm">
                         {section.content.map((paragraph, pIdx) => (
                           <p key={pIdx}>{renderHighlightedText(paragraph, searchQuery)}</p>
                         ))}
@@ -599,23 +554,22 @@ export function LegalHub({ onBackToApp = undefined, standalone = false } = {}) {
                 </div>
               )}
 
-              <footer className="rounded-2xl border theme-border theme-elevated p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs theme-text-secondary">
+              <footer className="border-t theme-border pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs theme-text-secondary">
                 <div>
-                  <p className="font-semibold theme-text-primary">
-                    Questions regarding compliance, data sovereignty, or OAuth verification?
+                  <p className="font-medium theme-text-primary">
+                    Need to manage data retention or OAuth permissions?
                   </p>
                   <p className="mt-0.5">
-                    Use the self-service Data &amp; Revocation controls in your Workspace Profile
-                    or adjust your Cookie Preferences anytime.
+                    Use Data Controls in Profile or adjust your Cookie Preferences anytime.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleReturnHome}
-                  className="inline-flex h-12 sm:h-10 items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-semibold shrink-0 print:hidden"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-4 text-xs font-medium shrink-0 print:hidden"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Return to Workspace</span>
+                  <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>Return to workspace</span>
                 </button>
               </footer>
             </article>

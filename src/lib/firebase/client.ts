@@ -792,7 +792,7 @@ export async function emailPasswordSignUp(
   }
 }
 
-export async function getFirebaseIdToken(): Promise<string | null> {
+export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
   if (cachedServerSessionToken) {
     return cachedServerSessionToken;
   }
@@ -812,13 +812,16 @@ export async function getFirebaseIdToken(): Promise<string | null> {
   }
   if (!auth.currentUser) return null;
   try {
-    return await auth.currentUser.getIdToken();
+    return await auth.currentUser.getIdToken(forceRefresh);
   } catch {
-    try {
-      return await auth.currentUser.getIdToken(true);
-    } catch {
-      return null;
+    if (!forceRefresh) {
+      try {
+        return await auth.currentUser.getIdToken(true);
+      } catch {
+        return null;
+      }
     }
+    return null;
   }
 }
 

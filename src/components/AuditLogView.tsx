@@ -1,9 +1,56 @@
-import { Search, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Search, ShieldCheck, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { AuditLogDoc, RiskLevel } from '../types/agent.ts';
 
 interface AuditLogViewProps {
   logs: AuditLogDoc[];
+}
+
+function formatRiskLabel(risk: RiskLevel): string {
+  if (risk === 'read') return 'Read';
+  if (risk === 'write') return 'Write';
+  return 'Destructive';
+}
+
+function renderStatusPill(status: string) {
+  switch (status) {
+    case 'success':
+    case 'executed':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full status-pill-success px-2.5 py-0.5 text-xs font-medium">
+          <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+          <span>Completed</span>
+        </span>
+      );
+    case 'paused_for_confirm':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full status-pill-waiting px-2.5 py-0.5 text-xs font-medium">
+          <Clock className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+          <span>Waiting approval</span>
+        </span>
+      );
+    case 'rejected':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full status-pill-failed px-2.5 py-0.5 text-xs font-medium">
+          <XCircle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+          <span>Rejected</span>
+        </span>
+      );
+    case 'failed':
+    case 'error':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full status-pill-failed px-2.5 py-0.5 text-xs font-medium">
+          <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+          <span>Failed</span>
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center rounded-full status-pill-neutral px-2.5 py-0.5 text-xs font-medium">
+          {status.replace(/_/g, ' ')}
+        </span>
+      );
+  }
 }
 
 export function AuditLogView({ logs }: AuditLogViewProps) {
@@ -26,110 +73,100 @@ export function AuditLogView({ logs }: AuditLogViewProps) {
   });
 
   return (
-    <div className="mx-auto max-w-6xl p-4 sm:p-6 md:p-8 space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b theme-border pb-5">
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold theme-text-primary">
-            Zero-PII Tool Execution Audit Log
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 md:px-8 py-6 sm:py-8 space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b theme-border pb-6">
+        <div className="space-y-1.5">
+          <h1 className="font-display text-2xl font-semibold tracking-[-0.02em] theme-text-primary">
+            Audit log
           </h1>
-          <p className="text-xs sm:text-sm theme-text-secondary">
-            Every tool invocation, confirmation pause, and execution outcome is recorded with metadata only—raw email bodies and file contents are never stored.
+          <p className="text-sm theme-text-muted max-w-xl leading-relaxed">
+            Metadata-only record of every tool call, approval pause, and execution result. Raw email and file bodies are never stored.
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar snap-x rounded-xl border theme-border theme-surface p-1 max-w-full">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border theme-border theme-subtle p-1 max-w-full">
           {(['all', 'read', 'write', 'destructive'] as const).map((level) => (
             <button
               key={level}
               type="button"
               onClick={() => setRiskFilter(level)}
-              className={`snap-start min-h-[40px] sm:min-h-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 riskFilter === level
-                  ? 'theme-elevated theme-text-primary shadow-xs font-semibold'
-                  : 'theme-text-secondary hover:opacity-80'
+                  ? 'theme-btn-primary'
+                  : 'theme-text-secondary theme-hover'
               }`}
             >
-              {level === 'all' ? 'All Events' : `${level.charAt(0).toUpperCase() + level.slice(1)} Risk`}
+              {level === 'all' ? 'All' : formatRiskLabel(level)}
             </button>
           ))}
         </div>
-      </div>
+      </header>
 
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="relative flex-1 min-w-[240px] max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 theme-text-muted" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 theme-text-muted"
+            strokeWidth={1.75}
+          />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter by tool name, status, or summary…"
-            className="h-12 sm:h-10 w-full rounded-xl border theme-border theme-elevated pl-9 pr-4 text-base md:text-xs theme-text-primary placeholder:opacity-60 focus:outline-none"
+            placeholder="Search tools or summaries"
+            aria-label="Search audit log"
+            className="h-9 w-full rounded-lg border theme-border theme-surface pl-9 pr-3 text-base md:text-sm theme-text-primary placeholder:theme-text-muted focus:outline-none"
           />
         </div>
 
         <p className="text-xs font-mono theme-text-muted tabular-nums">
-          Showing {filteredLogs.length} of {logs.length} immutable records
+          {filteredLogs.length} of {logs.length} {logs.length === 1 ? 'record' : 'records'}
         </p>
       </div>
 
       {filteredLogs.length === 0 ? (
-        <div className="rounded-xl border theme-border theme-elevated p-10 text-center space-y-2">
-          <ShieldCheck className="mx-auto h-7 w-7 theme-text-muted" />
-          <h2 className="font-display text-base font-semibold theme-text-primary">
-            No Audit Records Match This Filter
-          </h2>
-          <p className="text-xs theme-text-secondary max-w-md mx-auto">
-            Run a tool in the Workspace chat (such as Google Search, Google Maps, Notes, Gmail, Docs, or Tasks) to populate real-time audit telemetry.
+        <div className="rounded-xl border theme-border theme-surface py-12 px-6 text-center space-y-2">
+          <ShieldCheck className="mx-auto h-6 w-6 theme-text-muted" strokeWidth={1.5} />
+          <h2 className="text-base font-semibold theme-text-primary">No matching records</h2>
+          <p className="text-sm theme-text-muted max-w-md mx-auto leading-relaxed">
+            Tool calls from your workspace sessions appear here automatically once executed.
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border theme-border theme-elevated">
+        <div className="overflow-x-auto rounded-xl border theme-border theme-surface">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b theme-border theme-surface theme-text-secondary font-mono">
-                <th className="py-3 px-4 font-medium">Tool Name</th>
-                <th className="py-3 px-4 font-medium">Risk Class</th>
-                <th className="py-3 px-4 font-medium">Outcome Status</th>
-                <th className="py-3 px-4 font-medium">Metadata Summary</th>
-                <th className="py-3 px-4 font-medium text-right">Latency</th>
+              <tr className="border-b theme-border theme-subtle theme-text-secondary">
+                <th className="py-2.5 px-4 font-medium">Tool</th>
+                <th className="py-2.5 px-4 font-medium">Risk</th>
+                <th className="py-2.5 px-4 font-medium">Status</th>
+                <th className="py-2.5 px-4 font-medium">Summary</th>
+                <th className="py-2.5 px-4 font-medium text-right">Duration</th>
               </tr>
             </thead>
             <tbody className="divide-y theme-border">
               {filteredLogs.map((log) => (
-                <tr key={log.logId} className="hover:opacity-90 transition-opacity">
+                <tr key={log.logId} className="theme-hover">
                   <td className="py-3 px-4 font-mono theme-text-primary whitespace-nowrap">
                     {log.toolName}
                   </td>
-                  <td className="py-3 px-4 font-mono whitespace-nowrap">
+                  <td className="py-3 px-4 whitespace-nowrap">
                     <span
-                      style={{
-                        color:
-                          log.risk === 'read'
-                            ? 'var(--status-read)'
-                            : log.risk === 'write'
-                              ? 'var(--status-write)'
-                              : 'var(--status-destructive)'
-                      }}
+                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        log.risk === 'read'
+                          ? 'status-pill-success'
+                          : log.risk === 'write'
+                            ? 'status-pill-waiting'
+                            : 'status-pill-failed'
+                      }`}
                     >
-                      {log.risk}
+                      {formatRiskLabel(log.risk)}
                     </span>
                   </td>
-                  <td className="py-3 px-4 font-mono whitespace-nowrap">
-                    <span
-                      style={{
-                        color:
-                          log.status === 'success' || log.status === 'executed'
-                            ? 'var(--status-read)'
-                            : log.status === 'paused_for_confirm'
-                              ? 'var(--status-write)'
-                              : 'var(--status-destructive)'
-                      }}
-                    >
-                      {log.status}
-                    </span>
+                  <td className="py-3 px-4 whitespace-nowrap">
+                    {renderStatusPill(log.status)}
                   </td>
                   <td
-                    className="py-3 px-4 theme-text-secondary max-w-lg truncate"
+                    className="py-3 px-4 text-[13px] theme-text-secondary max-w-lg truncate"
                     title={log.summary}
                   >
                     {log.summary}

@@ -1,10 +1,8 @@
 export function PryzmiumLogo() {
   return (
-    <span className="inline-flex items-center select-none text-[19px] font-bold tracking-tight text-[#231F1D] dark:text-[#FFFFCC]">
+    <span className="inline-flex items-center select-none font-display text-[17px] font-semibold tracking-[-0.02em] theme-text-primary">
       Pryzm
-      <span className="font-normal text-[#8C7A6B] dark:text-[#FFFFCC]/70">
-        ium
-      </span>
+      <span className="font-normal theme-text-muted">ium</span>
     </span>
   );
 }

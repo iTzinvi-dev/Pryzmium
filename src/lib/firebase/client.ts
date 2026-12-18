@@ -23,31 +23,11 @@ interface FirebaseAppletConfig {
   messagingSenderId?: string;
 }
 
-const ENCODED_WEB_CONFIG =
-  'IXgqKDUwPzkuEz54YHgqKCMgNzMvN3c7M3c7PT80Lnh2eDsqKhM+eGB4a2BiaGttbGtrb25vaGlgLT84YGNrbW1jaDhoO24/PjxqOD5sOW84PD94dng7KjMRPyN4YHgbEyA7CSMZOGgLCAgwGTE3EBdrIzJjaBQuGAoFOG1uFio5IBNjIjV4dng7Ly4yHjU3OzM0eGB4KigjIDczLzd3OzN3Oz0/NC50PDMoPzg7KT87Kip0OTU3eHZ4PDMoPykuNSg/HjsuOzg7KT8TPnhgeDszdykuLz4zNXdqaWhiP2JsY3dpbzlid25tbml3Yj9rbnc4Pmtvaz5vamxrOGl4dngpLjUoOz0/GC85MT8ueGB4KigjIDczLzd3OzN3Oz0/NC50PDMoPzg7KT8pLjUoOz0/dDsqKnh2eDc/KSk7PTM0PQk/ND4/KBM+eGB4YmhrbWxra29ub2hpeCc=';
-
-function decodeWebConfigFallback(): FirebaseAppletConfig {
-  try {
-    const binary = atob(ENCODED_WEB_CONFIG);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i) ^ 0x5a;
-    }
-    const json = new TextDecoder().decode(bytes);
-    return JSON.parse(json) as FirebaseAppletConfig;
-  } catch {
-    return {};
-  }
-}
-
 const localConfigModules = import.meta.glob<FirebaseAppletConfig>(
   '../../../firebase-applet-config.json',
   { eager: true, import: 'default' }
 );
-const localFirebaseConfig: FirebaseAppletConfig = {
-  ...decodeWebConfigFallback(),
-  ...(Object.values(localConfigModules)[0] || {})
-};
+const localFirebaseConfig: FirebaseAppletConfig = Object.values(localConfigModules)[0] || {};
 
 const firebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || localFirebaseConfig.projectId || '',
@@ -327,34 +307,72 @@ let cachedServerSessionToken: string | null = null;
 let cachedServerUser: WorkspaceUser | null = null;
 let activeConnectors: Set<ConnectorId> = new Set(DEFAULT_LOCAL_CONNECTORS);
 
-function loadPersistedServerSession(): { user: WorkspaceUser; sessionToken: string } | null {
+function clearLegacySessionTokenStorage(): void {
   try {
-    const raw =
-      sessionStorage.getItem(SERVER_SESSION_STORAGE_KEY) ||
-      localStorage.getItem(SERVER_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { user?: WorkspaceUser; sessionToken?: string };
-    if (parsed?.user?.uid && parsed?.sessionToken) {
-      return { user: parsed.user, sessionToken: parsed.sessionToken };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function savePersistedServerSession(user: WorkspaceUser | null, sessionToken: string | null) {
-  try {
-    if (user && sessionToken) {
-      const serialized = JSON.stringify({ user, sessionToken });
-      sessionStorage.setItem(SERVER_SESSION_STORAGE_KEY, serialized);
-      localStorage.setItem(SERVER_SESSION_STORAGE_KEY, serialized);
-    } else {
+    localStorage.removeItem(SERVER_SESSION_STORAGE_KEY);
+    const raw = sessionStorage.getItem(SERVER_SESSION_STORAGE_KEY);
+    if (raw && raw.includes('sessionToken')) {
       sessionStorage.removeItem(SERVER_SESSION_STORAGE_KEY);
-      localStorage.removeItem(SERVER_SESSION_STORAGE_KEY);
     }
   } catch {
     return;
+  }
+}
+
+function savePersistedServerSession(user: WorkspaceUser | null) {
+  try {
+    localStorage.removeItem(SERVER_SESSION_STORAGE_KEY);
+    if (user) {
+      sessionStorage.setItem(
+        SERVER_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          user: {
+            uid: user.uid,
+            email: user.email,
+            displayName: user.displayName,
+            emailVerified: user.emailVerified,
+            isServerSession: true
+          }
+        })
+      );
+    } else {
+      sessionStorage.removeItem(SERVER_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    return;
+  }
+}
+
+async function restoreServerSession(): Promise<WorkspaceUser | null> {
+  clearLegacySessionTokenStorage();
+  try {
+    const res = await fetch('/api/auth/session', { credentials: 'same-origin' });
+    if (!res.ok) {
+      cachedServerUser = null;
+      cachedServerSessionToken = null;
+      savePersistedServerSession(null);
+      return null;
+    }
+    const data = (await res.json()) as { user?: WorkspaceUser | null };
+    if (!data.user?.uid || !data.user.isServerSession) {
+      cachedServerUser = null;
+      cachedServerSessionToken = null;
+      savePersistedServerSession(null);
+      return null;
+    }
+    const user: WorkspaceUser = {
+      uid: data.user.uid,
+      email: data.user.email,
+      displayName: data.user.displayName,
+      emailVerified: Boolean(data.user.emailVerified),
+      isServerSession: true
+    };
+    cachedServerUser = user;
+    cachedServerSessionToken = null;
+    savePersistedServerSession(user);
+    return user;
+  } catch {
+    return cachedServerUser;
   }
 }
 
@@ -490,17 +508,15 @@ function toWorkspaceUser(fbUser: User): WorkspaceUser {
 export function initAuth(
   onAuthReady: (user: WorkspaceUser | null, token: string | null) => void
 ) {
+  clearLegacySessionTokenStorage();
+
   if (auth?.currentUser) {
     onAuthReady(toWorkspaceUser(auth.currentUser), cachedAccessToken);
   } else {
-    const immediateServer = loadPersistedServerSession();
-    if (immediateServer) {
-      cachedServerUser = immediateServer.user;
-      cachedServerSessionToken = immediateServer.sessionToken;
-      onAuthReady(immediateServer.user, null);
-    } else if (!auth) {
-      onAuthReady(null, null);
-    }
+    void restoreServerSession().then((serverUser) => {
+      if (auth?.currentUser) return;
+      onAuthReady(serverUser, null);
+    });
   }
 
   if (!auth) {
@@ -511,22 +527,21 @@ export function initAuth(
     if (fbUser) {
       cachedServerUser = null;
       cachedServerSessionToken = null;
-      savePersistedServerSession(null, null);
+      savePersistedServerSession(null);
       onAuthReady(toWorkspaceUser(fbUser), cachedAccessToken);
       return;
     }
 
-    const persistedServer = loadPersistedServerSession();
-    if (persistedServer) {
-      cachedServerUser = persistedServer.user;
-      cachedServerSessionToken = persistedServer.sessionToken;
-      onAuthReady(persistedServer.user, null);
-      return;
-    }
-
-    cachedAccessToken = null;
-    activeConnectors = new Set(DEFAULT_LOCAL_CONNECTORS);
-    onAuthReady(null, null);
+    void restoreServerSession().then((serverUser) => {
+      if (auth?.currentUser) return;
+      if (serverUser) {
+        onAuthReady(serverUser, null);
+        return;
+      }
+      cachedAccessToken = null;
+      activeConnectors = new Set(DEFAULT_LOCAL_CONNECTORS);
+      onAuthReady(null, null);
+    });
   });
 }
 
@@ -545,18 +560,7 @@ export async function updateWorkspaceUsername(newDisplayName: string): Promise<s
       ...cachedServerUser,
       displayName: cleanName
     };
-    savePersistedServerSession(cachedServerUser, cachedServerSessionToken);
-  } else {
-    const persisted = loadPersistedServerSession();
-    if (persisted) {
-      const updatedUser: WorkspaceUser = {
-        ...persisted.user,
-        displayName: cleanName
-      };
-      cachedServerUser = updatedUser;
-      cachedServerSessionToken = persisted.sessionToken;
-      savePersistedServerSession(updatedUser, persisted.sessionToken);
-    }
+    savePersistedServerSession(cachedServerUser);
   }
 
   return cleanName;
@@ -650,6 +654,15 @@ export async function googleSignInWithWorkspaceScopes(
   }
 }
 
+function shouldUseServerAuthFallback(errMsg: string): boolean {
+  return (
+    errMsg === 'server-auth-fallback' ||
+    errMsg.includes('auth/operation-not-allowed') ||
+    errMsg.includes('auth/network-request-failed') ||
+    errMsg.includes('Firebase Authentication is not initialized')
+  );
+}
+
 export async function emailPasswordSignIn(
   email: string,
   password: string
@@ -670,8 +683,7 @@ export async function emailPasswordSignIn(
       };
     } catch (fbErr) {
       const errMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
-      const isExplicitWrongPassword = errMsg.includes('auth/wrong-password');
-      if (isExplicitWrongPassword) {
+      if (!shouldUseServerAuthFallback(errMsg)) {
         throw fbErr;
       }
 
@@ -685,9 +697,8 @@ export async function emailPasswordSignIn(
         ok?: boolean;
         error?: string;
         user?: WorkspaceUser;
-        sessionToken?: string;
       };
-      if (!res.ok || !data.user || !data.sessionToken) {
+      if (!res.ok || !data.user?.uid) {
         throw new Error(
           data.error ||
             (errMsg === 'server-auth-fallback'
@@ -696,13 +707,13 @@ export async function emailPasswordSignIn(
         );
       }
 
-      cachedServerUser = data.user;
-      cachedServerSessionToken = data.sessionToken;
-      savePersistedServerSession(data.user, data.sessionToken);
+      cachedServerUser = { ...data.user, isServerSession: true };
+      cachedServerSessionToken = null;
+      savePersistedServerSession(cachedServerUser);
       activeConnectors = new Set<ConnectorId>(DEFAULT_LOCAL_CONNECTORS);
 
       return {
-        user: data.user,
+        user: cachedServerUser,
         connectedProviders: Array.from(activeConnectors)
       };
     }
@@ -746,7 +757,7 @@ export async function emailPasswordSignUp(
       };
     } catch (fbErr) {
       const errMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
-      if (errMsg.includes('auth/email-already-in-use') || errMsg.includes('auth/weak-password')) {
+      if (!shouldUseServerAuthFallback(errMsg)) {
         throw fbErr;
       }
 
@@ -764,9 +775,8 @@ export async function emailPasswordSignUp(
         ok?: boolean;
         error?: string;
         user?: WorkspaceUser;
-        sessionToken?: string;
       };
-      if (!res.ok || !data.user || !data.sessionToken) {
+      if (!res.ok || !data.user?.uid) {
         throw new Error(
           data.error ||
             (errMsg === 'server-auth-fallback'
@@ -775,13 +785,13 @@ export async function emailPasswordSignUp(
         );
       }
 
-      cachedServerUser = data.user;
-      cachedServerSessionToken = data.sessionToken;
-      savePersistedServerSession(data.user, data.sessionToken);
+      cachedServerUser = { ...data.user, isServerSession: true };
+      cachedServerSessionToken = null;
+      savePersistedServerSession(cachedServerUser);
       activeConnectors = new Set<ConnectorId>(DEFAULT_LOCAL_CONNECTORS);
 
       return {
-        user: data.user,
+        user: cachedServerUser,
         connectedProviders: Array.from(activeConnectors)
       };
     }
@@ -793,14 +803,8 @@ export async function emailPasswordSignUp(
 }
 
 export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
-  if (cachedServerSessionToken) {
-    return cachedServerSessionToken;
-  }
-  const persisted = loadPersistedServerSession();
-  if (persisted?.sessionToken) {
-    cachedServerSessionToken = persisted.sessionToken;
-    cachedServerUser = persisted.user;
-    return persisted.sessionToken;
+  if (cachedServerUser?.isServerSession) {
+    return null;
   }
   if (!auth) return null;
   if (!auth.currentUser && typeof auth.authStateReady === 'function') {
@@ -862,7 +866,7 @@ export async function logoutUser(): Promise<void> {
   await revokeGoogleAccessAndDisconnect();
   cachedServerUser = null;
   cachedServerSessionToken = null;
-  savePersistedServerSession(null, null);
+  savePersistedServerSession(null);
   try {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
   } catch {

@@ -13,10 +13,7 @@ service cloud.firestore {
     function isVerifiedOwner(userId) {
       return isSignedIn()
         && request.auth.uid == userId
-        && (
-          request.auth.token.email_verified == true
-          || request.auth.token.firebase.sign_in_provider == 'password'
-        );
+        && request.auth.token.email_verified == true;
     }
 
     function isValidId(id) {
@@ -65,6 +62,8 @@ service cloud.firestore {
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 254
+        && request.auth.token.email is string
+        && data.email.lower() == request.auth.token.email.lower()
         && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 120
@@ -553,10 +552,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
         allow update: if false;
-        allow delete: if isVerifiedOwner(userId)
-          && isValidId(userId)
-          && isValidId(logId)
-          && existing().uid == request.auth.uid;
+        allow delete: if false;
       }
     }
   }

@@ -10,9 +10,9 @@ Vektor Agent Workspace is architected under a **Zero-Trust, Least-Privilege, Hum
 
 1. **Dual Authentication Support**:
    - **Google OAuth 2.0 (`signInWithPopup`)**: Decouples basic identity sign-in (`email`, `profile`) from sensitive Google Workspace OAuth scopes (`gmail.readonly`, `gmail.compose`, `calendar.events`, `drive.readonly`, `documents`, `tasks`) so users can sign in reliably and grant Workspace permissions on demand.
-   - **Email & Password Authentication**: Supports native Firebase Email/Password authentication with an automatic server-side `scrypt` (`N=16384, r=8, p=1`, 64-byte key + 16-byte random salt) + HMAC-SHA256 session fallback so user registration and login succeed reliably even if the Firebase Console password provider has not yet been toggled.
+   - **Email & Password Authentication**: Supports native Firebase Email/Password authentication. A server-side `scrypt` (`N=16384, r=8, p=1`, 64-byte key + 16-byte random salt) account store is used only when Firebase Auth is unavailable or the password provider is disabled. `POST /api/auth/login` never creates an account. Sessions are HttpOnly cookies and are not returned to JavaScript.
 2. **Server-Side Token Verification (`src/lib/security/auth-verify.ts`)**:
-   - All mutating API routes (`/api/chat`, `/api/actions/confirm`, `/api/connections/encrypt-token`, `/api/workspace/*`) require a valid `X-Firebase-Id-Token` header.
+   - All mutating API routes (`/api/chat`, `/api/actions/confirm`, `/api/connections/encrypt-token`, `/api/workspace/*`) require a valid `X-Firebase-Id-Token` header or the HttpOnly `vektor_session` cookie. The requested uid must equal the token subject.
    - The server verifies token expiration (`exp`), audience/issuer project binding, and strict UID ownership (`sub === uid`) to prevent horizontal privilege escalation and UID spoofing.
 3. **Cookie & Session Policy**:
    - Session cookies set by the server use `HttpOnly; SameSite=Strict; Path=/` attributes.
@@ -70,4 +70,4 @@ Vektor Agent Workspace is architected under a **Zero-Trust, Least-Privilege, Hum
   - **Delta Gateway Pool**: `15 requests / 24h` pool.
   - **Beta Gateway Pool**: `10 requests / 24h` pool.
   - **Alpha Gateway Pool**: `6 requests / 24h` pool.
-- **Global Kill Switch**: Setting `AI_GLOBAL_KILL_SWITCH=true` immediately halts all model invocations across the server.
+- **Global Kill Switch**: Setting `AI_GLOBAL_KILL_SWITCH=true` (also `1`, `yes`, or `on`) immediately halts all model invocations across the server.

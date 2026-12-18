@@ -240,6 +240,12 @@ function getConfiguredDeploymentHosts(): Set<string> {
   return hosts;
 }
 
+export function isConfiguredDeploymentHost(rawHost: string | undefined): boolean {
+  const normalized = normalizeHostHeader(rawHost);
+  if (!normalized) return false;
+  return getConfiguredDeploymentHosts().has(normalized);
+}
+
 function isSameDeploymentHostPair(hostA: string, hostB: string): boolean {
   if (!hostA || !hostB) return false;
   if (hostA === hostB) return true;
@@ -384,7 +390,7 @@ export function buildSessionCookieHeader(
     'Path=/',
     `Max-Age=${maxAge}`,
     'HttpOnly',
-    'SameSite=Lax'
+    'SameSite=Strict'
   ];
   if (isSecure) {
     parts.push('Secure');
@@ -398,7 +404,7 @@ export function buildClearSessionCookieHeader(options?: { isSecure?: boolean }):
       ? options.isSecure
       : process.env.NODE_ENV === 'production';
 
-  const parts = ['vektor_session=', 'Path=/', 'Max-Age=0', 'HttpOnly', 'SameSite=Lax'];
+  const parts = ['vektor_session=', 'Path=/', 'Max-Age=0', 'HttpOnly', 'SameSite=Strict'];
   if (isSecure) {
     parts.push('Secure');
   }
@@ -417,7 +423,8 @@ export function buildContentSecurityPolicyHeader(): string {
     "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'self'"
+    "form-action 'self'",
+    "frame-ancestors 'none'"
   ].join('; ');
 }
 
@@ -453,6 +460,7 @@ export interface TokenVerificationResult {
   valid: boolean;
   uid?: string;
   email?: string;
+  displayName?: string;
   reason?: string;
 }
 
@@ -619,9 +627,9 @@ function verifyServerSessionToken(
     }
   }
 
-  if (payload.uaHash && requestContext?.userAgentHeader) {
+  if (payload.uaHash && requestContext) {
     const currentUaHash = computeUserAgentHash(requestContext.userAgentHeader);
-    if (currentUaHash && currentUaHash !== payload.uaHash) {
+    if (!currentUaHash || currentUaHash !== payload.uaHash) {
       return {
         valid: false,
         reason: 'Server session token client context (User-Agent) mismatch.'
@@ -631,22 +639,21 @@ function verifyServerSessionToken(
 
   const tokenUid = payload.uid.trim();
   const tokenEmail = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const tokenDisplayName =
+    typeof payload.displayName === 'string' ? payload.displayName.trim() : '';
 
-  if (cleanExpectedUid) {
-    const matchesUid = tokenUid === cleanExpectedUid;
-    const matchesEmail = Boolean(tokenEmail) && tokenEmail === cleanExpectedUid.toLowerCase();
-    if (!matchesUid && !matchesEmail) {
-      return {
-        valid: false,
-        reason: 'Authenticated session token UID does not match requested user identifier.'
-      };
-    }
+  if (cleanExpectedUid && tokenUid !== cleanExpectedUid) {
+    return {
+      valid: false,
+      reason: 'Authenticated session token UID does not match requested user identifier.'
+    };
   }
 
   return {
     valid: true,
     uid: tokenUid,
-    email: tokenEmail || undefined
+    email: tokenEmail || undefined,
+    ...(tokenDisplayName ? { displayName: tokenDisplayName } : {})
   };
 }
 
@@ -713,15 +720,11 @@ async function verifyFirebaseJwtToken(
   }
 
   const tokenEmail = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
-  if (cleanExpectedUid) {
-    const matchesUid = subClaim === cleanExpectedUid;
-    const matchesEmail = Boolean(tokenEmail) && tokenEmail === cleanExpectedUid.toLowerCase();
-    if (!matchesUid && !matchesEmail) {
-      return {
-        valid: false,
-        reason: 'Firebase ID token subject (sub) does not match requested user identifier.'
-      };
-    }
+  if (cleanExpectedUid && subClaim !== cleanExpectedUid) {
+    return {
+      valid: false,
+      reason: 'Firebase ID token subject (sub) does not match requested user identifier.'
+    };
   }
 
   const publicKeyPem = await getFirebaseSigningKeyPem(header.kid.trim());

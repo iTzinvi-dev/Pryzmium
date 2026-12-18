@@ -206,10 +206,24 @@ function getOrInitRecord(uid: string): UserQuotaRecord {
 
   if (!rec) {
     if (quotaStore.size >= MAX_QUOTA_USERS) {
-      const oldestKey = quotaStore.keys().next().value;
-      if (oldestKey) {
-        quotaStore.delete(oldestKey);
+      for (const [existingUid, existing] of quotaStore) {
+        if (quotaStore.size < MAX_QUOTA_USERS) break;
+        const idle =
+          existing.dailyRequestCount === 0 &&
+          existing.dailyTokensUsed === 0 &&
+          existing.minuteTimestamps.length === 0;
+        if (idle) quotaStore.delete(existingUid);
       }
+    }
+    if (quotaStore.size >= MAX_QUOTA_USERS) {
+      return {
+        minuteTimestamps: [],
+        modelDailyCounts: {},
+        providerDailyCounts: createEmptyProviderCounts(),
+        dailyRequestCount: RATE_LIMIT_CONFIG.maxRequestsPerDay,
+        dailyTokensUsed: RATE_LIMIT_CONFIG.maxTokensPerDay,
+        lastResetDate: today
+      };
     }
     rec = {
       minuteTimestamps: [],
@@ -326,10 +340,22 @@ export function checkEndpointRateLimit(params: {
 
   activeTimestamps.push(now);
   if (!endpointStore.has(storeKey) && endpointStore.size >= MAX_ENDPOINT_KEYS) {
-    const oldestKey = endpointStore.keys().next().value;
-    if (oldestKey) {
-      endpointStore.delete(oldestKey);
+    for (const [existingKey, stamps] of endpointStore) {
+      if (endpointStore.size < MAX_ENDPOINT_KEYS) break;
+      const stillActive = stamps.some((ts) => now - ts < config.windowMs);
+      if (!stillActive) endpointStore.delete(existingKey);
     }
+  }
+  if (!endpointStore.has(storeKey) && endpointStore.size >= MAX_ENDPOINT_KEYS) {
+    return {
+      allowed: false,
+      bucket: params.bucket,
+      limit: config.maxRequests,
+      remaining: 0,
+      resetEpochSec: Math.ceil((now + config.windowMs) / 1000),
+      retryAfterSec: Math.ceil(config.windowMs / 1000),
+      reason: `${config.label} rate limit store is full. Retry shortly.`
+    };
   }
   endpointStore.set(storeKey, activeTimestamps);
   persistQuotaStore();

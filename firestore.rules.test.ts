@@ -29,8 +29,17 @@ function verifyDirtyDozenAssertions() {
       pass: rules.includes("existing().status == 'pending'")
     },
     {
-      name: '7. AuditLog forbids updates',
-      pass: rules.includes('match /auditLog/{logId}') && rules.includes('allow update: if false;')
+      name: '7. AuditLog forbids updates and deletes',
+      pass:
+        rules.includes('match /auditLog/{logId}') &&
+        rules.includes('allow update: if false;') &&
+        /match \/auditLog\/\{logId\}[\s\S]*allow delete: if false;/.test(rules)
+    },
+    {
+      name: '7b. Profile email must match the verified auth token and password provider is not a bypass',
+      pass:
+        rules.includes('data.email.lower() == request.auth.token.email.lower()') &&
+        !rules.includes("sign_in_provider == 'password'")
     },
     {
       name: '8. Secure list queries check resource.data.uid',

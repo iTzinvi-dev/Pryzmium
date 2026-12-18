@@ -68,7 +68,7 @@ Pryzmium executes live actions across external APIs and Google Workspace on your
 | **Strict Request Authentication** | Protected endpoints (`/api/chat`, `/api/chat/stream`, `/api/runs/*`, `/api/tools/*`, `/api/audit-logs`, `/api/user/*`) verify either an `HttpOnly` HMAC-SHA256 session cookie or a Firebase RS256 ID token. |
 | **SSRF & Injection Protection** | Server-side fetch guards block `localhost`, cloud metadata endpoints (`169.254.169.254`), private RFC1918 networks, and non-HTTPS schemes; external tool outputs are isolated as untrusted data. |
 | **Owner-Only Firestore Rules** | Hardened `firestore.rules` enforce verified owner isolation, strict schema validation, immutable audit logs, and terminal-state locking on `pendingActions` and `activityRuns`. |
-| **Zero Data Monetization** | Conversations, notes, and audit logs are never sold or shared with advertisers, and can be wiped immediately via **Revoke & Delete My Data**. |
+| **Zero Data Monetization** | Conversations, notes, and audit logs are never sold or shared with advertisers. Chats and pending actions can be wiped via **Revoke & Delete My Data**. Audit logs are append-only. |
 
 ---
 
@@ -186,8 +186,8 @@ npm start
 
 ## Security, Privacy & Support
 
-- **Session Lifetime**: `HttpOnly`, `SameSite=Lax`, `Secure` session cookies expire after **7 days** or immediately on sign-out.
+- **Session Lifetime**: `HttpOnly`, `SameSite=Strict`, `Secure` session cookies expire after **7 days** or immediately on sign-out. The session bearer is not stored in `localStorage`.
 - **Usage Counter Reset**: Daily rate counters reset automatically at **00:00 UTC**.
 - **Temporary Activity Memory**: Live run activity snapshots automatically expire after **30 minutes**.
-- **Data Retention**: Active chats, workspace notes, and audit logs can be cleared immediately at any time via **Clear All Conversations** or **Revoke & Delete My Data**.
+- **Data Retention**: Active chats and workspace notes can be cleared immediately via **Clear All Conversations** or **Revoke & Delete My Data**. Audit logs stay append-only.
 - **Contact & Issue Reports**: Reach out directly at **contact@itzinvi.tech**.

@@ -42,10 +42,11 @@
 
 ### 2. Real-World Tool Execution & Workspace Connectors
 Pryzmium executes live actions across external APIs and Google Workspace on your behalf:
-- **Gmail (`gmail_search`, `gmail_read_message`, `gmail_create_draft`, `gmail_send_email`)**: Search threads, read messages, compose drafts, and send emails with explicit user approval.
-- **Google Calendar (`calendar_list_events`, `calendar_create_event`)**: Inspect schedules and create calendar events with ISO-8601 start/end times and attendees.
-- **Google Drive & Docs (`drive_search`, `docs_create`, `docs_append`)**: Search Drive files and create or update structured Google Docs.
-- **Google Tasks (`tasks_list`, `tasks_create`)**: Manage actionable task items directly from chat.
+- **Gmail**: Search, read, draft, reply, archive, label, and send with approval.
+- **Google Calendar**: List, free/busy, create, update, and cancel events with approval.
+- **Google Drive, Docs, Sheets, Keep, Contacts, Tasks, YouTube**: Search and read workspace data; writes pause for confirmation.
+- **Coding Workspace**: `glob`, `grep`, `read`, `edit`, `write`, and sandboxed `bash`.
+- **GitHub, Notion, Slack, Outlook**: Connect with an access token, then search or write with confirmation.
 - **Live Web Search & Google Maps Grounding**: Retrieve verified live web citations and real-world place details.
 - **Persistent Workspace Notes**: Save, search, and manage structured notes and research artifacts inside your workspace.
 

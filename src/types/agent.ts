@@ -4,11 +4,20 @@ export type ConnectorId =
   | 'search'
   | 'maps'
   | 'notes'
+  | 'code'
   | 'gmail'
   | 'calendar'
   | 'drive'
   | 'docs'
-  | 'tasks';
+  | 'tasks'
+  | 'sheets'
+  | 'keep'
+  | 'contacts'
+  | 'youtube'
+  | 'github'
+  | 'notion'
+  | 'slack'
+  | 'outlook';
 export type ModelProvider = 'openrouter' | 'groq' | 'xkiro' | 'gemini';
 export type CostTier = 'free' | 'low' | 'standard' | 'premium';
 export type ThemeMode = 'cream' | 'dark';

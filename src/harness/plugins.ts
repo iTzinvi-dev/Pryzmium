@@ -964,10 +964,19 @@ export function selectHarnessTools(params: {
       return false;
     }
     if (params.planActive && PLAN_BLOCKED_TOOL_NAMES.has(tool.name)) return false;
-    if (tool.connector === 'harness') return true;
+    if (tool.connector === 'harness') {
+      const codingTool = ['glob', 'grep', 'read', 'edit', 'write', 'bash', 'delete', 'run_code', 'scratch_list', 'scratch_read', 'scratch_write', 'scratch_edit', 'scratch_grep'].includes(tool.name);
+      if (codingTool && !connected.has('code')) return false;
+      return true;
+    }
     if (!connected.has(tool.connector)) return false;
     if (params.domain === 'coding_backend' || params.domain === 'ui_design_frontend') {
-      return tool.connector === 'system' || tool.connector === 'search' || tool.connector === 'maps';
+      return (
+        tool.connector === 'system' ||
+        tool.connector === 'search' ||
+        tool.connector === 'maps' ||
+        tool.connector === 'github'
+      );
     }
     if (params.domain === 'fast_chat') {
       return tool.connector === 'system' || tool.name === 'skill' || tool.name === 'todo_write';

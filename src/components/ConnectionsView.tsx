@@ -4,19 +4,30 @@ import {
   Calendar,
   CheckCircle2,
   CheckSquare,
+  Code2,
+  Contact,
+  FileSpreadsheet,
   FileText,
   FolderSearch,
+  Github,
   Globe,
   Link2,
   Link2Off,
   Mail,
   MapPin,
+  MessageSquare,
   NotebookPen,
   RefreshCw,
-  Terminal
+  StickyNote,
+  Terminal,
+  Youtube
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getFirebaseIdToken } from '../lib/firebase/client.ts';
 import { ConnectorId, ToolInfo } from '../types/agent.ts';
+
+const TOKEN_CONNECTORS = ['github', 'notion', 'slack', 'outlook'] as const;
+type TokenConnectorId = (typeof TOKEN_CONNECTORS)[number];
 
 interface ConnectionsViewProps {
   uid: string;
@@ -29,6 +40,7 @@ interface ConnectionsViewProps {
 }
 
 export function ConnectionsView({
+  uid,
   hasGoogleToken,
   connectedProviders,
   tools,
@@ -42,7 +54,67 @@ export function ConnectionsView({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState<'all' | 'google_oauth' | 'skills'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'google_oauth' | 'skills' | 'apps'>('all');
+  const [tokenStatus, setTokenStatus] = useState<Record<TokenConnectorId, boolean>>({
+    github: false,
+    notion: false,
+    slack: false,
+    outlook: false
+  });
+  const [tokenDrafts, setTokenDrafts] = useState<Record<TokenConnectorId, string>>({
+    github: '',
+    notion: '',
+    slack: '',
+    outlook: ''
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const headers: Record<string, string> = {};
+        const idToken = await getFirebaseIdToken();
+        if (idToken) headers['X-Firebase-Id-Token'] = idToken;
+        const res = await fetch(`/api/connections/tokens?uid=${encodeURIComponent(uid)}`, {
+          credentials: 'same-origin',
+          headers
+        });
+        const data = (await res.json().catch(() => ({}))) as { tokens?: Record<TokenConnectorId, boolean> };
+        if (!cancelled && data.tokens) setTokenStatus(data.tokens);
+      } catch {
+        return;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [uid]);
+
+  const saveToken = async (provider: TokenConnectorId) => {
+    const token = tokenDrafts[provider].trim();
+    if (token.length < 8) {
+      setStatusFeedback({ type: 'error', message: 'Paste a valid access token before connecting.' });
+      return;
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const idToken = await getFirebaseIdToken();
+    if (idToken) headers['X-Firebase-Id-Token'] = idToken;
+    const res = await fetch('/api/connections/tokens', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({ uid, provider, token })
+    });
+    const data = (await res.json().catch(() => ({}))) as { tokens?: Record<TokenConnectorId, boolean>; error?: string };
+    if (!res.ok) {
+      setStatusFeedback({ type: 'error', message: data.error || 'Unable to save connector token.' });
+      return;
+    }
+    if (data.tokens) setTokenStatus(data.tokens);
+    setTokenDrafts((prev) => ({ ...prev, [provider]: '' }));
+    onToggleConnector(provider, true);
+    setStatusFeedback({ type: 'success', message: `${provider} token saved.` });
+  };
 
   const handleConnectClick = async () => {
     setConnecting(true);
@@ -86,11 +158,12 @@ export function ConnectionsView({
   const connectorDefinitions: Array<{
     id: ConnectorId;
     title: string;
-    category: 'google_oauth' | 'skills';
+    category: 'google_oauth' | 'skills' | 'apps';
     subtitle: string;
     scopes: string[];
     icon: typeof Mail;
     requiresGoogleOAuth: boolean;
+    requiresToken?: boolean;
     alwaysOn?: boolean;
   }> = [
     {
@@ -139,6 +212,42 @@ export function ConnectionsView({
       requiresGoogleOAuth: true
     },
     {
+      id: 'sheets',
+      title: 'Google Sheets',
+      category: 'google_oauth',
+      subtitle: 'Read spreadsheet ranges and update cells with approval.',
+      scopes: ['spreadsheets'],
+      icon: FileSpreadsheet,
+      requiresGoogleOAuth: true
+    },
+    {
+      id: 'keep',
+      title: 'Google Keep',
+      category: 'google_oauth',
+      subtitle: 'List Keep notes and create new notes with approval.',
+      scopes: ['keep'],
+      icon: StickyNote,
+      requiresGoogleOAuth: true
+    },
+    {
+      id: 'contacts',
+      title: 'Google Contacts',
+      category: 'google_oauth',
+      subtitle: 'Search contacts by name, email, or phone number.',
+      scopes: ['contacts.readonly'],
+      icon: Contact,
+      requiresGoogleOAuth: true
+    },
+    {
+      id: 'youtube',
+      title: 'YouTube',
+      category: 'google_oauth',
+      subtitle: 'Search YouTube videos and return titles, channels, and links.',
+      scopes: ['youtube.readonly'],
+      icon: Youtube,
+      requiresGoogleOAuth: true
+    },
+    {
       id: 'notes',
       title: 'Workspace Notes',
       category: 'skills',
@@ -174,6 +283,55 @@ export function ConnectionsView({
       icon: Terminal,
       requiresGoogleOAuth: false,
       alwaysOn: true
+    },
+    {
+      id: 'code',
+      title: 'Coding Workspace',
+      category: 'skills',
+      subtitle: 'Search, read, edit, and verify files in the per-user coding workspace.',
+      scopes: ['workspace.code'],
+      icon: Code2,
+      requiresGoogleOAuth: false
+    },
+    {
+      id: 'github',
+      title: 'GitHub',
+      category: 'apps',
+      subtitle: 'Search repositories, list issues, and create issues with approval.',
+      scopes: ['repo'],
+      icon: Github,
+      requiresGoogleOAuth: false,
+      requiresToken: true
+    },
+    {
+      id: 'notion',
+      title: 'Notion',
+      category: 'apps',
+      subtitle: 'Search pages and create pages with approval.',
+      scopes: ['read', 'write'],
+      icon: FileText,
+      requiresGoogleOAuth: false,
+      requiresToken: true
+    },
+    {
+      id: 'slack',
+      title: 'Slack',
+      category: 'apps',
+      subtitle: 'List channels, read messages, and post with approval.',
+      scopes: ['channels:read', 'chat:write'],
+      icon: MessageSquare,
+      requiresGoogleOAuth: false,
+      requiresToken: true
+    },
+    {
+      id: 'outlook',
+      title: 'Outlook',
+      category: 'apps',
+      subtitle: 'Search mail, list calendar events, and send mail with approval.',
+      scopes: ['Mail.Read', 'Mail.Send', 'Calendars.Read'],
+      icon: Mail,
+      requiresGoogleOAuth: false,
+      requiresToken: true
     }
   ];
 
@@ -182,10 +340,12 @@ export function ConnectionsView({
       ? true
       : c.requiresGoogleOAuth
         ? hasGoogleToken && connectedProviders.includes(c.id)
-        : connectedProviders.includes(c.id)
+        : c.requiresToken
+          ? tokenStatus[c.id as TokenConnectorId] && connectedProviders.includes(c.id)
+          : connectedProviders.includes(c.id)
   ).length;
   const needsAccessCount = connectorDefinitions.filter(
-    (c) => c.requiresGoogleOAuth && !hasGoogleToken
+    (c) => (c.requiresGoogleOAuth && !hasGoogleToken) || (c.requiresToken && !tokenStatus[c.id as TokenConnectorId])
   ).length;
 
   const visibleConnectors = connectorDefinitions.filter((c) =>
@@ -271,9 +431,10 @@ export function ConnectionsView({
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border theme-border theme-subtle p-1 max-w-full">
           {(
             [
-              { id: 'all', label: 'All (9)' },
-              { id: 'google_oauth', label: 'Google Workspace (5)' },
-              { id: 'skills', label: 'Built-in (4)' }
+              { id: 'all', label: `All (${connectorDefinitions.length})` },
+              { id: 'google_oauth', label: `Google Workspace (${connectorDefinitions.filter((c) => c.category === 'google_oauth').length})` },
+              { id: 'skills', label: `Built-in (${connectorDefinitions.filter((c) => c.category === 'skills').length})` },
+              { id: 'apps', label: `Apps (${connectorDefinitions.filter((c) => c.category === 'apps').length})` }
             ] as const
           ).map((tab) => (
             <button
@@ -309,11 +470,14 @@ export function ConnectionsView({
         {visibleConnectors.map((conn) => {
           const Icon = conn.icon;
           const isMissingOAuth = conn.requiresGoogleOAuth && !hasGoogleToken;
+          const isMissingToken = Boolean(conn.requiresToken && !tokenStatus[conn.id as TokenConnectorId]);
           const isEnabled =
             conn.alwaysOn ||
             (conn.requiresGoogleOAuth
               ? hasGoogleToken && connectedProviders.includes(conn.id)
-              : connectedProviders.includes(conn.id));
+              : conn.requiresToken
+                ? tokenStatus[conn.id as TokenConnectorId] && connectedProviders.includes(conn.id)
+                : connectedProviders.includes(conn.id));
           const connectorTools = tools.filter((t) => t.connector === conn.id);
 
           return (
@@ -347,10 +511,10 @@ export function ConnectionsView({
                             <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                             <span>{conn.alwaysOn ? 'Built-in' : 'Connected'}</span>
                           </span>
-                        ) : isMissingOAuth ? (
+                        ) : isMissingOAuth || isMissingToken ? (
                           <span className="inline-flex items-center gap-1 rounded-full status-pill-waiting px-2 py-0.5 text-[11px] font-medium">
                             <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            <span>Needs access</span>
+                            <span>{isMissingToken ? 'Needs token' : 'Needs access'}</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center rounded-full status-pill-neutral px-2 py-0.5 text-[11px] font-medium">
@@ -371,6 +535,8 @@ export function ConnectionsView({
                       onClick={() => {
                         if (isMissingOAuth) {
                           void handleConnectClick();
+                        } else if (isMissingToken) {
+                          return;
                         } else {
                           onToggleConnector(conn.id, !isEnabled);
                         }
@@ -381,12 +547,35 @@ export function ConnectionsView({
                           : 'theme-btn-primary'
                       }`}
                     >
-                      {isMissingOAuth ? 'Reconnect' : isEnabled ? 'Pause' : 'Enable'}
+                      {isMissingOAuth ? 'Reconnect' : isMissingToken ? 'Add token' : isEnabled ? 'Pause' : 'Enable'}
                     </button>
                   )}
                 </div>
 
                 <p className="text-[13.5px] theme-text-muted leading-relaxed">{conn.subtitle}</p>
+                {conn.requiresToken && (
+                  <div className="flex flex-col gap-2">
+                    <input
+                      type="password"
+                      value={tokenDrafts[conn.id as TokenConnectorId]}
+                      onChange={(event) =>
+                        setTokenDrafts((prev) => ({
+                          ...prev,
+                          [conn.id]: event.target.value
+                        }))
+                      }
+                      placeholder={`${conn.title} access token`}
+                      className="h-9 w-full rounded-lg border theme-border theme-canvas px-3 text-xs theme-text-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void saveToken(conn.id as TokenConnectorId)}
+                      className="inline-flex h-8 items-center justify-center rounded-lg theme-btn-primary px-3 text-xs font-medium"
+                    >
+                      Save token
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-3 border-t theme-border">

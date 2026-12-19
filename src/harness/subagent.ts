@@ -19,6 +19,7 @@ export function registerSubagentTool(params: {
     uid: string;
     googleAccessToken?: string | null;
     connectedProviders: ConnectorId[];
+    role: 'explore' | 'worker' | 'verifier';
   }) => Promise<{ reply: string; tokensUsed: number }>;
 }): void {
   const tool: HarnessTool = {
@@ -31,21 +32,24 @@ export function registerSubagentTool(params: {
     parallelSafe: false,
     zodSchema: z.object({
       task: z.string().min(8).max(4000),
-      context: z.string().max(4000).optional()
+      context: z.string().max(4000).optional(),
+      role: z.enum(['explore', 'worker', 'verifier']).optional()
     }),
     declaration: {
       name: 'delegate_task',
-      description: 'Run a child agent on a focused subtask and return its result.',
+      description:
+        'Run a child agent on a focused subtask. Use role explore for read-only investigation, worker for implementation, or verifier for an independent check.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           task: { type: Type.STRING, description: 'The delegated task.' },
-          context: { type: Type.STRING, description: 'Optional extra context for the child agent.' }
+          context: { type: Type.STRING, description: 'Optional extra context for the child agent.' },
+          role: { type: Type.STRING, description: 'explore, worker, or verifier.' }
         },
         required: ['task']
       }
     },
-    summarizeArgs: (args) => `task=${String(args.task || '').slice(0, 60)}`,
+    summarizeArgs: (args) => `role=${String(args.role || 'worker')} task=${String(args.task || '').slice(0, 48)}`,
     execute: async (args, toolCtx) => {
       if (!toolCtx.allowSubagents) {
         return {
@@ -57,6 +61,8 @@ export function registerSubagentTool(params: {
 
       const task = String(args.task || '');
       const extra = typeof args.context === 'string' ? args.context : '';
+      const role =
+        args.role === 'explore' || args.role === 'verifier' || args.role === 'worker' ? args.role : 'worker';
       const nested = await params.runNested({
         task: extra ? `${task}\n\nContext:\n${extra}` : task,
         parentSessionId: toolCtx.sessionId,
@@ -64,7 +70,8 @@ export function registerSubagentTool(params: {
         decision: toolCtx.decision,
         uid: toolCtx.uid,
         googleAccessToken: toolCtx.googleAccessToken,
-        connectedProviders: toolCtx.connectedProviders
+        connectedProviders: toolCtx.connectedProviders,
+        role
       });
 
       getOrCreateSessionLog(toolCtx.sessionId).append('subagent/result', {

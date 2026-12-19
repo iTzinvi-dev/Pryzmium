@@ -72,6 +72,7 @@ import { List, RowComponentProps, useDynamicRowHeight, useListRef } from 'react-
 import { AgentActivityTimeline } from './components/AgentActivityTimeline.tsx';
 import { AuditLogView } from './components/AuditLogView.tsx';
 import { ChatErrorBanner, ChatErrorState } from './components/ChatErrorBanner.tsx';
+import { CodingWorkspaceView } from './components/CodingWorkspaceView.tsx';
 import { ConfirmActionCard } from './components/ConfirmActionCard.tsx';
 import { ConnectionsView } from './components/ConnectionsView.tsx';
 import { DiffCodeView, isUnifiedDiffBlock } from './components/DiffCodeView.tsx';
@@ -138,7 +139,7 @@ import {
   UserProfileDoc
 } from './types/agent.ts';
 
-type ActiveTab = 'workspace' | 'connections' | 'audit' | 'profile' | 'settings';
+type ActiveTab = 'workspace' | 'code' | 'connections' | 'audit' | 'profile' | 'settings';
 
 interface SharedChatMessageItem {
   messageId: string;
@@ -1772,6 +1773,7 @@ export default function App() {
   const [sharedError, setSharedError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('workspace');
+  const [codingRefreshKey, setCodingRefreshKey] = useState(0);
   const [hasGoogleToken, setHasGoogleToken] = useState(false);
   const [connectedProviders, setConnectedProviders] = useState<ConnectorId[]>(
     DEFAULT_LOCAL_CONNECTORS
@@ -3515,6 +3517,7 @@ export default function App() {
         if (prev.some((m) => m.messageId === assistantMsgId)) return prev;
         return [...prev, assistantMsgObj];
       });
+      setCodingRefreshKey((value) => value + 1);
 
       if (!useLocalPersistence && targetChatId) {
         try {
@@ -5576,6 +5579,7 @@ export default function App() {
                     {(
                       [
                         { id: 'workspace', label: 'Chat', icon: LayoutGrid },
+                        { id: 'code', label: 'Code', icon: Code2 },
                         { id: 'connections', label: 'Connectors', icon: Plug },
                         { id: 'audit', label: 'Audit log', icon: ScrollText },
                         { id: 'profile', label: 'Profile', icon: User }
@@ -6062,6 +6066,20 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setActiveTab('code')}
+              aria-current={activeTab === 'code' ? 'page' : undefined}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                activeTab === 'code'
+                  ? 'theme-subtle theme-text-primary font-semibold'
+                  : 'theme-text-muted theme-hover'
+              }`}
+            >
+              <Code2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Code</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('connections')}
               aria-current={activeTab === 'connections' ? 'page' : undefined}
               className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
@@ -6109,13 +6127,15 @@ export default function App() {
             </div>
           ) : (
             <span className="lg:hidden text-xs font-medium theme-text-secondary truncate">
-              {activeTab === 'connections'
-                ? 'Connectors'
-                : activeTab === 'audit'
-                  ? 'Audit log'
-                  : activeTab === 'settings'
-                    ? 'Settings'
-                    : 'Profile'}
+              {activeTab === 'code'
+                ? 'Code'
+                : activeTab === 'connections'
+                  ? 'Connectors'
+                  : activeTab === 'audit'
+                    ? 'Audit log'
+                    : activeTab === 'settings'
+                      ? 'Settings'
+                      : 'Profile'}
             </span>
           )}
         </div>
@@ -6145,6 +6165,12 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {activeTab === 'code' && (
+        <main className="flex-1 overflow-y-auto animate-view-enter">
+          <CodingWorkspaceView uid={user.uid} chatId={activeChatId} refreshKey={codingRefreshKey} />
+        </main>
+      )}
 
       {activeTab === 'connections' && (
         <main className="flex-1 overflow-y-auto animate-view-enter">

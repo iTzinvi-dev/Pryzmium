@@ -5,7 +5,15 @@ import { compactHarnessMessages, pruneToolResult } from './compaction.ts';
 import { HarnessContext } from './kernel.ts';
 import { mountDefaultPlugins } from './plugins.ts';
 import { runHarnessTurn } from './runtime.ts';
-import { resetScratchWorkspace, writeScratchFile, readScratchFile } from './scratch.ts';
+import {
+  editScratchFile,
+  globWorkspaceFiles,
+  grepWorkspaceFiles,
+  readScratchFile,
+  resetScratchWorkspace,
+  runWorkspaceBash,
+  writeScratchFile
+} from './scratch.ts';
 import { resetSessionLog } from './session.ts';
 import { resetSessionState } from './state.ts';
 import { executeToolCall, wrapUntrustedToolResult } from './tools.ts';
@@ -40,6 +48,7 @@ function toolContext(sessionId: string): HarnessToolContext {
     connectedProviders: ['system', 'search', 'maps', 'notes'],
     sessionId,
     allowSubagents: false,
+    subagentRole: 'root',
     requestedModelId: 'pryzmium/orchestrator-auto',
     decision: fakeDecision
   };
@@ -94,7 +103,7 @@ test('todo_write persists a whole-list snapshot and skill loads catalog instruct
     toolContext: toolContext(sessionId)
   });
   assert.equal(skillResult.ok, true);
-  assert.match(JSON.stringify(skillResult.result?.data), /complete, runnable code/);
+  assert.match(JSON.stringify(skillResult.result?.data), /smallest coherent change/);
   await ctx.dispose();
 });
 
@@ -123,6 +132,51 @@ test('scratch workspace rejects path escape and stores session files', () => {
   writeScratchFile(sessionId, 'src/app.ts', 'export const n = 1;\n');
   assert.equal(readScratchFile(sessionId, 'src/app.ts').content.includes('export const n'), true);
   assert.throws(() => writeScratchFile(sessionId, '../secret.txt', 'nope'));
+});
+
+test('coding workspace seeds a project and supports glob, grep, unique edit, and allowlisted bash', async () => {
+  const uid = 'usr_coding_workspace';
+  resetScratchWorkspace(uid);
+  const files = globWorkspaceFiles(uid, 'src/**/*.js');
+  assert.equal(files.includes('src/sum.js'), true);
+  const hits = grepWorkspaceFiles({ sessionId: uid, pattern: 'sum', glob: 'src/*.js' });
+  assert.ok(hits.length >= 1);
+  writeScratchFile(uid, 'src/dup.js', 'alpha\nalpha\n');
+  assert.throws(() => editScratchFile(uid, 'src/dup.js', 'alpha', 'beta'));
+  const edited = editScratchFile(uid, 'src/sum.js', 'return a - b;', 'return a + b;');
+  assert.equal(edited.content.includes('return a + b;'), true);
+  const testRun = await runWorkspaceBash(uid, 'npm test');
+  assert.equal(testRun.exitCode, 0);
+  await assert.rejects(() => runWorkspaceBash(uid, 'curl https://example.com'));
+});
+
+test('coding tools execute MiniMax-style read and sandbox writes without HITL pause', async () => {
+  const sessionId = 'usr_harness_test:coding';
+  resetScratchWorkspace('usr_harness_test');
+  const ctx = new HarnessContext('coding-tools-test');
+  const registry = await mountDefaultPlugins(ctx, ['system']);
+  const readResult = await executeToolCall({
+    ctx,
+    registry,
+    toolName: 'read',
+    rawArgs: { path: 'src/sum.js' },
+    toolContext: { ...toolContext(sessionId), uid: 'usr_harness_test' }
+  });
+  assert.equal(readResult.ok, true);
+  const editResult = await executeToolCall({
+    ctx,
+    registry,
+    toolName: 'edit',
+    rawArgs: {
+      path: 'src/sum.js',
+      old_string: 'return a - b;',
+      new_string: 'return a + b;'
+    },
+    toolContext: { ...toolContext(sessionId), uid: 'usr_harness_test' }
+  });
+  assert.equal(editResult.paused, false);
+  assert.equal(editResult.ok, true);
+  await ctx.dispose();
 });
 
 test('tool results are wrapped as untrusted data and pruned when oversized', () => {

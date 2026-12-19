@@ -7,6 +7,8 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { runBoundedAgentLoop } from './src/lib/agent/loop.ts';
+import { readScratchFile, snapshotCodingWorkspace } from './src/harness/coding-workspace.ts';
+import { getSessionPlan, getSessionTodos } from './src/harness/state.ts';
 
 dns.setDefaultResultOrder('ipv4first');
 if (typeof net.setDefaultAutoSelectFamily === 'function') {
@@ -1098,6 +1100,69 @@ app.use(express.json({ limit: '256kb' }));
       return;
     }
     res.json({ ok: true, share: publicShareSnapshot(snapshot) });
+  });
+
+  app.get('/api/coding/workspace', async (req, res) => {
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const chatId = typeof req.query.chatId === 'string' ? req.query.chatId.trim() : 'default';
+    if (!uid) {
+      sendCustomError(req, res, createValidationError('uid is required to load the coding workspace.'));
+      return;
+    }
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      expectedUid: uid,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      sendCustomError(
+        req,
+        res,
+        createAuthError(verified.reason || 'Authentication is required to load the coding workspace.', 'AUTH_REQUIRED')
+      );
+      return;
+    }
+    const sessionId = `${verified.uid}:${chatId || 'default'}`;
+    const snapshot = snapshotCodingWorkspace(verified.uid);
+    res.json({
+      files: snapshot.files,
+      todos: getSessionTodos(sessionId),
+      plan: getSessionPlan(sessionId)
+    });
+  });
+
+  app.get('/api/coding/file', async (req, res) => {
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const filePath = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+    if (!uid || !filePath) {
+      sendCustomError(req, res, createValidationError('uid and path are required to read a coding workspace file.'));
+      return;
+    }
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      expectedUid: uid,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      sendCustomError(
+        req,
+        res,
+        createAuthError(verified.reason || 'Authentication is required to read a coding workspace file.', 'AUTH_REQUIRED')
+      );
+      return;
+    }
+    try {
+      const file = readScratchFile(verified.uid, filePath);
+      res.json({ path: file.path, content: file.content, updatedAtMs: file.updatedAtMs });
+    } catch (error) {
+      sendCustomError(
+        req,
+        res,
+        createNotFoundError(error instanceof Error ? error.message : 'Workspace file was not found.')
+      );
+    }
   });
 
   app.post('/api/chat', async (req, res) => {

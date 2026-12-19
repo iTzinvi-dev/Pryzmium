@@ -8,6 +8,7 @@ import type { OrchestrationDecision } from '../server/orchestrator/nonLlmRouter.
 export type { AgentConversationMessage, ConnectorId, RiskLevel, ToolExecutionContext, ToolExecutionResult };
 
 export type TodoStatus = 'pending' | 'in_progress' | 'completed';
+export type SubagentRole = 'root' | 'explore' | 'worker' | 'verifier';
 
 export interface TodoItem {
   content: string;
@@ -33,6 +34,7 @@ export interface HarnessTool {
   connector: ConnectorId | 'harness';
   timeoutMs: number;
   parallelSafe: boolean;
+  sandboxAutoApprove?: boolean;
   zodSchema: z.ZodType<Record<string, unknown>>;
   declaration: FunctionDeclaration;
   summarizeArgs(args: Record<string, unknown>): string;
@@ -42,6 +44,7 @@ export interface HarnessTool {
 export interface HarnessToolContext extends ToolExecutionContext {
   sessionId: string;
   allowSubagents: boolean;
+  subagentRole: SubagentRole;
   requestedModelId: string;
   decision: OrchestrationDecision;
   onActivity?: (step: AgentActivityStep) => void;

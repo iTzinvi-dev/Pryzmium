@@ -3,12 +3,14 @@ import crypto from 'crypto';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { runBoundedAgentLoop } from './src/lib/agent/loop.ts';
 import { readScratchFile, snapshotCodingWorkspace } from './src/harness/coding-workspace.ts';
 import { getSessionPlan, getSessionTodos } from './src/harness/state.ts';
+import { isBlockedPublicPath } from './src/lib/security/static-guard.ts';
 
 dns.setDefaultResultOrder('ipv4first');
 if (typeof net.setDefaultAutoSelectFamily === 'function') {
@@ -99,7 +101,7 @@ interface ServerAuthAccount {
 
 const serverAuthAccountsByEmail = new Map<string, ServerAuthAccount>();
 const AUTH_STORE_PATH =
-  process.env.AUTH_STORE_PATH || path.resolve(process.cwd(), '.data', 'auth-accounts.json');
+  process.env.AUTH_STORE_PATH || path.join(os.tmpdir(), 'pryzmium-auth-accounts.json');
 const DUMMY_PASSWORD_SALT = crypto.randomBytes(16).toString('hex');
 let dummyPasswordHash = '';
 
@@ -530,6 +532,14 @@ if (configuredProxyHops > 0) {
   app.set('trust proxy', configuredProxyHops);
 }
 app.use(express.json({ limit: '256kb' }));
+
+app.use((req, res, next) => {
+  if (isBlockedPublicPath(req.path)) {
+    res.status(404).json({ ok: false, error: 'Not found.' });
+    return;
+  }
+  next();
+});
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');

@@ -707,7 +707,7 @@ function codingPlugin(): { name: string; inject: string[]; apply(ctx: HarnessCon
         }),
         declaration: {
           name: 'bash',
-          description: 'Run an allowlisted command such as npm test, node --test, git diff, or npx tsc.',
+          description: 'Run an allowlisted command such as npm test, node --test, node --check, or git diff.',
           parameters: {
             type: Type.OBJECT,
             properties: {

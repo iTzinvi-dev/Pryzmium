@@ -169,6 +169,11 @@ test('login does not create accounts, sessions stay in cookies, and shares canno
       adaCookie
     );
     assert.equal(quota.status, 403);
+
+    const leakedStore = await request(server, 'GET', '/.data/auth-accounts.json');
+    assert.equal(leakedStore.status, 404);
+    const leakedEnv = await request(server, 'GET', '/.env');
+    assert.equal(leakedEnv.status, 404);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));

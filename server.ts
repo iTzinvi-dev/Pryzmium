@@ -1201,6 +1201,7 @@ app.use(express.json({ limit: '256kb' }));
         userMessage: message,
         connectedProviders: connectedProviders as ConnectorId[],
         googleAccessToken,
+        chatId,
         onActivity: (step) => {
           upsertActivityRunStep(activeRun.runId, step);
         }
@@ -1384,6 +1385,7 @@ app.use(express.json({ limit: '256kb' }));
         userMessage: message,
         connectedProviders: connectedProviders as ConnectorId[],
         googleAccessToken,
+        chatId,
         onActivity: (step) => {
           upsertActivityRunStep(activeRun.runId, step);
           writeSseEvent('activity', {

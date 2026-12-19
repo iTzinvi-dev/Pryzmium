@@ -16,7 +16,7 @@
 
 ## Overview
 
-**Pryzmium** is a full-stack autonomous AI workspace built around **Pryzm 1** — our flagship unified adaptive intelligence designed for frontier software engineering, UI architecture, deep research, editorial writing, and real-world workspace automation. Pryzmium pairs live step-by-step agent visibility with **cryptographic token storage**, **per-user quota protection**, and **human-in-the-loop confirmation gates**.
+**Pryzmium** is a full-stack autonomous AI workspace built around **Pryzm 1** — our flagship unified adaptive intelligence designed for frontier software engineering, UI architecture, deep research, editorial writing, and real-world workspace automation. Pryzmium pairs a plugin agent harness with live step-by-step visibility, **cryptographic token storage**, **per-user quota protection**, and **human-in-the-loop confirmation gates**.
 
 ---
 
@@ -28,6 +28,7 @@
 - **High-Reliability Continuity**: Built-in server-side resilience and automatic retry handling keep long coding and research sessions responsive without manual switching.
 - **Live Web Grounding**: Seamlessly verifies up-to-date 2026 facts and citations when prompts require live information or URL context.
 - **Smart Context Compression**: Automatically summarizes older conversation turns and bulky tool outputs while preserving recent turns so long threads stay fast and accurate.
+- **Plugin Agent Harness**: Session logs, prompt assembly, guarded tool pipelines, todo/plan collaboration, skills, scratch files, and bounded subagents, adapted from the MIT-licensed DeepSeek Harness architecture.
 
 ---
 
@@ -95,7 +96,7 @@ Pryzmium executes live actions across external APIs and Google Workspace on your
 ┌──────────────────────────────────────┐    ┌─────────────────────────────┐
 │          Pryzm 1 Engine              │    │   Workspace & Live Tools    │
 │  • Adaptive Task Planning            │    │  • Gmail / Calendar API     │
-│  • Bounded Multi-Step Agent Loop     │    │  • Drive / Docs / Tasks API │
+│  • Plugin Harness Turn/Step Loop     │    │  • Drive / Docs / Tasks API │
 │  • Live Web Grounding & Resilience   │    │  • Web Search & Maps API    │
 └──────────────────────────────────────┘    └─────────────────────────────┘
 ```
@@ -121,8 +122,9 @@ Pryzmium executes live actions across external APIs and Google Workspace on your
 │   │   ├── LegalSecurityModal.tsx       # Compliance & policy gate
 │   │   ├── ModelSelectorModal.tsx       # Workspace model selector
 │   │   └── PryzmiumLogo.tsx             # Two-tone typographic brand wordmark
+│   ├── harness/                         # Plugin agent harness: kernel, session log, tools, skills
 │   ├── lib/
-│   │   ├── agent/loop.ts                # Bounded multi-step tool-calling agent loop
+│   │   ├── agent/loop.ts                # Compatibility entry that runs the plugin harness
 │   │   ├── firebase/
 │   │   │   ├── client.ts                # Firebase Auth, Firestore & Google OAuth
 │   │   │   └── activity-memory.ts       # Local + Firestore temporary run memory sync
@@ -178,9 +180,24 @@ The full-stack Express + Vite server starts on `http://localhost:3000`.
 ### 5. Production Build, Type-Check & Tests
 ```bash
 npm run lint
+npm test
 npm run build
 npm start
 ```
+
+---
+
+## Agent Harness
+
+Pryzmium runs chat turns through `src/harness`, a hosted plugin runtime modeled on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and raised to the collaboration pattern used by top coding harnesses:
+
+- Everything mounts as a plugin on a shared context: tools, HITL policy, skills, todos, plan mode, scratch files, and subagents.
+- The session log is the source of model-visible history for the current turn.
+- Tool calls pass through pre-execute policy, timeouts, post-execute wrapping, and untrusted-data isolation.
+- Complex work can enter plan mode, keep a todo list, load a skill, write scratch files, or delegate a child task.
+- Write and destructive Workspace actions still pause on the signed confirmation card.
+
+See `third_party/deepseek-harness/NOTICE.md` for license attribution.
 
 ---
 

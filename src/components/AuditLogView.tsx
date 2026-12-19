@@ -73,10 +73,11 @@ export function AuditLogView({ logs }: AuditLogViewProps) {
   });
 
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-6 md:px-8 py-6 sm:py-8 space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b theme-border pb-6">
-        <div className="space-y-1.5">
-          <h1 className="font-display text-2xl font-semibold tracking-[-0.02em] theme-text-primary">
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 md:px-8 py-8 sm:py-10 space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <p className="page-kicker">Activity</p>
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.03em] theme-text-primary">
             Audit log
           </h1>
           <p className="text-sm theme-text-muted max-w-xl leading-relaxed">

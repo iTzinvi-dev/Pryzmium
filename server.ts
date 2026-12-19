@@ -11,6 +11,13 @@ import { runBoundedAgentLoop } from './src/lib/agent/loop.ts';
 import { readScratchFile, snapshotCodingWorkspace } from './src/harness/coding-workspace.ts';
 import { getSessionPlan, getSessionTodos } from './src/harness/state.ts';
 import { isBlockedPublicPath } from './src/lib/security/static-guard.ts';
+import {
+  deleteConnectorToken,
+  isTokenConnectorId,
+  listConnectorTokenStatus,
+  loadConnectorTokens,
+  saveConnectorToken
+} from './src/lib/security/connector-tokens.ts';
 
 dns.setDefaultResultOrder('ipv4first');
 if (typeof net.setDefaultAutoSelectFamily === 'function') {
@@ -430,14 +437,24 @@ const ALL_CONNECTOR_IDS = [
   'calendar',
   'drive',
   'docs',
-  'tasks'
+  'tasks',
+  'sheets',
+  'keep',
+  'contacts',
+  'youtube',
+  'github',
+  'notion',
+  'slack',
+  'outlook',
+  'code'
 ] as const;
 
 const DEFAULT_ENABLED_CONNECTORS: Array<(typeof ALL_CONNECTOR_IDS)[number]> = [
   'system',
   'search',
   'maps',
-  'notes'
+  'notes',
+  'code'
 ];
 
 const ChatRequestSchema = z.object({
@@ -959,13 +976,22 @@ app.use((req, res, next) => {
 
     res.json({
       models: buildModelsListForUser(verified.uid, liveCatalog),
-      tools: ALL_TOOLS.map((t) => ({
-        name: t.name,
-        connector: t.connector,
-        description: t.description,
-        risk: t.risk,
-        requiredScopes: t.requiredScopes
-      })),
+      tools: [
+        ...ALL_TOOLS.map((t) => ({
+          name: t.name,
+          connector: t.connector,
+          description: t.description,
+          risk: t.risk,
+          requiredScopes: t.requiredScopes
+        })),
+        { name: 'glob', connector: 'code', description: 'Find workspace files by pattern.', risk: 'read', requiredScopes: [] },
+        { name: 'grep', connector: 'code', description: 'Search workspace file contents.', risk: 'read', requiredScopes: [] },
+        { name: 'read', connector: 'code', description: 'Read a workspace file.', risk: 'read', requiredScopes: [] },
+        { name: 'edit', connector: 'code', description: 'Edit a workspace file.', risk: 'write', requiredScopes: [] },
+        { name: 'write', connector: 'code', description: 'Write a workspace file.', risk: 'write', requiredScopes: [] },
+        { name: 'bash', connector: 'code', description: 'Run sandboxed workspace checks.', risk: 'write', requiredScopes: [] }
+      ],
+      connectorTokens: listConnectorTokenStatus(verified.uid),
       limits: RATE_LIMIT_CONFIG,
       providerLimits24h: PROVIDER_DAILY_LIMITS_24H,
       quota: snapshot
@@ -1276,6 +1302,7 @@ app.use((req, res, next) => {
         userMessage: message,
         connectedProviders: connectedProviders as ConnectorId[],
         googleAccessToken,
+        connectorTokens: loadConnectorTokens(uid),
         chatId,
         onActivity: (step) => {
           upsertActivityRunStep(activeRun.runId, step);
@@ -1460,6 +1487,7 @@ app.use((req, res, next) => {
         userMessage: message,
         connectedProviders: connectedProviders as ConnectorId[],
         googleAccessToken,
+        connectorTokens: loadConnectorTokens(uid),
         chatId,
         onActivity: (step) => {
           upsertActivityRunStep(activeRun.runId, step);
@@ -1758,6 +1786,7 @@ app.use((req, res, next) => {
       const execResult = await toolDef.execute(validated.data, {
         uid,
         googleAccessToken,
+        connectorTokens: loadConnectorTokens(uid),
         connectedProviders: [toolDef.connector]
       });
       const durationMs = Date.now() - start;
@@ -1944,6 +1973,7 @@ app.use((req, res, next) => {
       const execResult = await toolDef.execute(validated.data, {
         uid,
         googleAccessToken,
+        connectorTokens: loadConnectorTokens(uid),
         connectedProviders: [toolDef.connector]
       });
       const durationMs = Date.now() - start;
@@ -1999,6 +2029,64 @@ app.use((req, res, next) => {
     } catch (err) {
       sendCustomError(req, res, err);
     }
+  });
+
+  app.get('/api/connections/tokens', async (req, res) => {
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      expectedUid: uid,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      sendCustomError(req, res, createAuthError(verified.reason || 'Authentication required.', 'AUTH_REQUIRED'));
+      return;
+    }
+    res.json({ ok: true, tokens: listConnectorTokenStatus(verified.uid) });
+  });
+
+  app.post('/api/connections/tokens', async (req, res) => {
+    const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+    const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!uid || !isTokenConnectorId(provider) || token.length < 8 || token.length > 4096) {
+      sendCustomError(req, res, createValidationError('A valid provider and token are required.'));
+      return;
+    }
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      expectedUid: uid,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      sendCustomError(req, res, createAuthError(verified.reason || 'Authentication required.', 'AUTH_REQUIRED'));
+      return;
+    }
+    saveConnectorToken(verified.uid, provider, token);
+    res.json({ ok: true, tokens: listConnectorTokenStatus(verified.uid) });
+  });
+
+  app.post('/api/connections/tokens/delete', async (req, res) => {
+    const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+    const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
+    if (!uid || !isTokenConnectorId(provider)) {
+      sendCustomError(req, res, createValidationError('A valid provider is required.'));
+      return;
+    }
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      expectedUid: uid,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      sendCustomError(req, res, createAuthError(verified.reason || 'Authentication required.', 'AUTH_REQUIRED'));
+      return;
+    }
+    deleteConnectorToken(verified.uid, provider);
+    res.json({ ok: true, tokens: listConnectorTokenStatus(verified.uid) });
   });
 
   app.post('/api/connections/encrypt-token', async (req, res) => {

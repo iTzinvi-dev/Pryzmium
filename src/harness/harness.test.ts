@@ -48,7 +48,7 @@ function toolContext(sessionId: string): HarnessToolContext {
   return {
     uid: 'usr_harness_test',
     googleAccessToken: null,
-    connectedProviders: ['system', 'search', 'maps', 'notes'],
+    connectedProviders: ['system', 'search', 'maps', 'notes', 'code'],
     sessionId,
     allowSubagents: false,
     subagentRole: 'root',
@@ -252,7 +252,7 @@ test('harness runtime completes a mocked model turn with todo planning', async (
     requestedModelId: 'pryzmium/orchestrator-auto',
     history: [],
     userMessage: 'Hi, good morning!',
-    connectedProviders: ['system', 'search', 'maps', 'notes'],
+    connectedProviders: ['system', 'search', 'maps', 'notes', 'code'],
     chatId: 'chat_harness_runtime',
     invokeModel
   });

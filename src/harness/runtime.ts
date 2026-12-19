@@ -81,6 +81,7 @@ export interface HarnessRunParams {
   userMessage: string;
   connectedProviders: ConnectorId[];
   googleAccessToken?: string | null;
+  connectorTokens?: Partial<Record<'github' | 'notion' | 'slack' | 'outlook', string>>;
   chatId?: string;
   allowSubagents?: boolean;
   subagentRole?: SubagentRole;
@@ -377,6 +378,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         userMessage: nested.task,
         connectedProviders: nested.connectedProviders,
         googleAccessToken: nested.googleAccessToken,
+        connectorTokens: params.connectorTokens,
         chatId: `${nested.parentSessionId}:child:${crypto.randomBytes(4).toString('hex')}`,
         allowSubagents: false,
         subagentRole: nested.role,
@@ -747,6 +749,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
       const toolContext: HarnessToolContext = {
         uid: params.uid,
         googleAccessToken: params.googleAccessToken,
+        connectorTokens: params.connectorTokens,
         connectedProviders: params.connectedProviders,
         sessionId,
         allowSubagents,

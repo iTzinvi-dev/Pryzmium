@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
 import { isBlockedHostname, safeFetchText } from '../security/ssrf.ts';
+import { EXTRA_CONNECTOR_TOOLS } from './extra-connectors.ts';
 
 export type RiskLevel = 'read' | 'write' | 'destructive';
 export type ConnectorId =
@@ -9,15 +10,27 @@ export type ConnectorId =
   | 'search'
   | 'maps'
   | 'notes'
+  | 'code'
   | 'gmail'
   | 'calendar'
   | 'drive'
   | 'docs'
-  | 'tasks';
+  | 'tasks'
+  | 'sheets'
+  | 'keep'
+  | 'contacts'
+  | 'youtube'
+  | 'github'
+  | 'notion'
+  | 'slack'
+  | 'outlook';
+
+export type TokenConnectorId = 'github' | 'notion' | 'slack' | 'outlook';
 
 export interface ToolExecutionContext {
   uid: string;
   googleAccessToken?: string | null;
+  connectorTokens?: Partial<Record<TokenConnectorId, string>>;
   connectedProviders: ConnectorId[];
 }
 
@@ -1595,6 +1608,8 @@ export const ALL_TOOLS: AgentTool[] = [
     }
   }
 ];
+
+ALL_TOOLS.push(...EXTRA_CONNECTOR_TOOLS);
 
 export function getToolsForConnectedProviders(connectedProviders: ConnectorId[]): AgentTool[] {
   const allowedSet = new Set<ConnectorId>(['system', ...connectedProviders]);

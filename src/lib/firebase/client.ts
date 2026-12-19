@@ -112,11 +112,26 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/documents',
-  'https://www.googleapis.com/auth/tasks'
+  'https://www.googleapis.com/auth/tasks',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/keep',
+  'https://www.googleapis.com/auth/contacts.readonly',
+  'https://www.googleapis.com/auth/youtube.readonly'
 ];
 
-export const DEFAULT_LOCAL_CONNECTORS: ConnectorId[] = ['system', 'search', 'maps', 'notes'];
-export const GOOGLE_OAUTH_CONNECTORS: ConnectorId[] = ['gmail', 'calendar', 'drive', 'docs', 'tasks'];
+export const DEFAULT_LOCAL_CONNECTORS: ConnectorId[] = ['system', 'search', 'maps', 'notes', 'code'];
+export const GOOGLE_OAUTH_CONNECTORS: ConnectorId[] = [
+  'gmail',
+  'calendar',
+  'drive',
+  'docs',
+  'tasks',
+  'sheets',
+  'keep',
+  'contacts',
+  'youtube'
+];
 
 const SERVER_SESSION_STORAGE_KEY = 'vektor_server_auth_session_v1';
 const LEGAL_CONSENT_STORAGE_KEY = 'vektor_account_cookie_policy_consent_v3';

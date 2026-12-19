@@ -8,7 +8,15 @@ export const ALLOWED_CONNECTOR_IDS = [
   'drive',
   'docs',
   'tasks',
+  'sheets',
   'keep',
+  'contacts',
+  'youtube',
+  'github',
+  'notion',
+  'slack',
+  'outlook',
+  'code',
   'system',
   'search',
   'maps',
@@ -47,7 +55,7 @@ export const ChatRequestPayloadSchema = z.object({
   connectedProviders: z
     .array(z.enum(ALLOWED_CONNECTOR_IDS))
     .min(1, 'At least one workspace or system connector must be enabled.')
-    .max(16, 'Too many connected providers specified.'),
+    .max(24, 'Too many connected providers specified.'),
   chatId: z.string().trim().min(1).max(128).optional(),
   runId: z
     .string()

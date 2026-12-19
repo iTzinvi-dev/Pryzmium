@@ -10,6 +10,7 @@ export {
   readWorkspaceFile,
   resetScratchWorkspace,
   runWorkspaceBash,
+  sessionWorkspaceDir,
   snapshotCodingWorkspace,
   writeScratchFile
 } from './coding-workspace.ts';

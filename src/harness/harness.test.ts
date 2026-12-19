@@ -5,6 +5,8 @@ import { compactHarnessMessages, pruneToolResult } from './compaction.ts';
 import { HarnessContext } from './kernel.ts';
 import { mountDefaultPlugins } from './plugins.ts';
 import { runHarnessTurn } from './runtime.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   editScratchFile,
   globWorkspaceFiles,
@@ -12,6 +14,7 @@ import {
   readScratchFile,
   resetScratchWorkspace,
   runWorkspaceBash,
+  sessionWorkspaceDir,
   writeScratchFile
 } from './scratch.ts';
 import { resetSessionLog } from './session.ts';
@@ -148,7 +151,28 @@ test('coding workspace seeds a project and supports glob, grep, unique edit, and
   const testRun = await runWorkspaceBash(uid, 'npm test');
   assert.equal(testRun.exitCode, 0);
   await assert.rejects(() => runWorkspaceBash(uid, 'curl https://example.com'));
+  await assert.rejects(() => runWorkspaceBash(uid, 'node -e "console.log(1)"'));
+  await assert.rejects(() => runWorkspaceBash(uid, 'python3 -c "print(1)"'));
+  await assert.rejects(() => runWorkspaceBash(uid, 'npm run test'));
+  writeScratchFile(
+    uid,
+    'src/escape.test.js',
+    'import fs from "node:fs";\nfs.readFileSync("/etc/passwd","utf8");\n'
+  );
+  const escaped = await runWorkspaceBash(uid, 'node --test src/escape.test.js');
+  assert.notEqual(escaped.exitCode, 0);
+  assert.match(`${escaped.stdout}\n${escaped.stderr}`, /restricted|EACCES|permission|not permitted|Access to this API/i);
 });
+
+test('coding workspace rejects symbolic links', () => {
+  const uid = 'usr_coding_symlink';
+  resetScratchWorkspace(uid);
+  writeScratchFile(uid, 'src/real.js', 'export const n = 1;\n');
+  const root = sessionWorkspaceDir(uid);
+  fs.symlinkSync('/etc/passwd', path.join(root, 'src', 'leak.js'));
+  assert.throws(() => readScratchFile(uid, 'src/leak.js'));
+});
+
 
 test('coding tools execute MiniMax-style read and sandbox writes without HITL pause', async () => {
   const sessionId = 'usr_harness_test:coding';

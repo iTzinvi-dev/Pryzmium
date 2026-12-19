@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/security/auth-verify.test.ts src/server/orchestrator/orchestrator.test.ts src/harness/harness.test.ts firestore.rules.test.ts"
+    "test": "tsx --test src/lib/security/auth-verify.test.ts src/lib/security/static-guard.test.ts src/lib/security/ssrf.test.ts src/server/orchestrator/orchestrator.test.ts src/server/auth-gateway.test.ts src/harness/harness.test.ts firestore.rules.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.0",

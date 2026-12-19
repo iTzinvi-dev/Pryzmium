@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ScratchFile } from './types.ts';
 
 const MAX_FILES_PER_SESSION = 80;
@@ -50,20 +52,33 @@ test('sum adds two numbers', () => {
 `
 };
 
-const ALLOWED_BASH_BINARIES = new Set(['node', 'npm', 'npx', 'python3', 'git', 'ls', 'pwd']);
+const BLOCKED_NODE_FLAGS = new Set([
+  '-e',
+  '--eval',
+  '-p',
+  '--print',
+  '-c',
+  '-r',
+  '--require',
+  '--import',
+  '--loader',
+  '--experimental-loader',
+  '--inspect',
+  '--inspect-brk'
+]);
 
 function workspaceRoot(): string {
   return process.env.PRYZMIUM_CODING_WORKSPACE_ROOT
     ? path.resolve(process.env.PRYZMIUM_CODING_WORKSPACE_ROOT)
-    : path.join(process.cwd(), '.data', 'coding-workspaces');
+    : path.join(os.tmpdir(), 'pryzmium-coding-workspaces');
 }
 
-function sanitizeSegment(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80) || 'session';
+function workspaceDirName(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
 }
 
 export function sessionWorkspaceDir(sessionId: string): string {
-  return path.join(workspaceRoot(), sanitizeSegment(sessionId));
+  return path.join(workspaceRoot(), workspaceDirName(sessionId));
 }
 
 function normalizeRelativePath(rawPath: string): string {
@@ -86,6 +101,17 @@ function resolveInsideWorkspace(sessionId: string, rawPath: string): { relativeP
   if (absolutePath !== root && !absolutePath.startsWith(rootWithSep)) {
     throw new Error('Workspace paths cannot escape the coding workspace.');
   }
+  if (fs.existsSync(absolutePath) && fs.lstatSync(absolutePath).isSymbolicLink()) {
+    throw new Error('Symbolic links are not allowed in the coding workspace.');
+  }
+  if (fs.existsSync(root)) {
+    const realRoot = fs.realpathSync(root);
+    const realTarget = fs.existsSync(absolutePath) ? fs.realpathSync(absolutePath) : absolutePath;
+    const realRootWithSep = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+    if (realTarget !== realRoot && !realTarget.startsWith(realRootWithSep)) {
+      throw new Error('Workspace paths cannot escape the coding workspace.');
+    }
+  }
   return { relativePath, absolutePath };
 }
 
@@ -102,7 +128,7 @@ function listRelativeFiles(sessionId: string): string[] {
         walk(absolute);
         continue;
       }
-      if (!entry.isFile()) continue;
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
       files.push(path.relative(root, absolute).split(path.sep).join('/'));
     }
   };
@@ -325,32 +351,90 @@ function tokenizeCommand(command: string): string[] {
   return tokens;
 }
 
-function assertAllowedCommand(tokens: string[]): void {
+function assertSafeRelativeArg(token: string): void {
+  if (token.includes('..') || token.startsWith('/') || token.startsWith('~') || token.includes('\0')) {
+    throw new Error('Command arguments cannot escape the coding workspace.');
+  }
+}
+
+function listWorkspaceTestFiles(sessionId: string): string[] {
+  return listRelativeFiles(sessionId).filter((filePath) =>
+    /\.(test|spec)\.(js|mjs|cjs)$/.test(filePath)
+  );
+}
+
+function resolveBashInvocation(sessionId: string, tokens: string[]): { binary: string; args: string[] } {
   const binary = tokens[0];
-  if (!ALLOWED_BASH_BINARIES.has(binary)) {
-    throw new Error(`Command "${binary}" is not allowed in the coding workspace.`);
+  if (binary === 'pwd' && tokens.length === 1) {
+    return { binary: 'pwd', args: [] };
+  }
+  if (binary === 'ls') {
+    for (const token of tokens.slice(1)) {
+      if (token.startsWith('-')) {
+        throw new Error('ls flags are not allowed in the coding workspace.');
+      }
+      assertSafeRelativeArg(token);
+    }
+    return { binary: 'ls', args: tokens.slice(1) };
   }
   if (binary === 'git') {
     const sub = tokens[1] || '';
-    if (!['status', 'diff', 'log', 'show'].includes(sub)) {
+    if (!['status', 'diff', 'log', 'show'].includes(sub) || tokens.length !== 2) {
       throw new Error('Only git status, diff, log, and show are allowed.');
     }
+    return { binary: 'git', args: [sub] };
   }
-  if (binary === 'npx' && tokens[1] !== 'tsc') {
-    throw new Error('Only npx tsc is allowed.');
+  if (binary === 'npm' && tokens[1] === 'test' && tokens.length === 2) {
+    return resolveBashInvocation(sessionId, ['node', '--test']);
   }
-  if (binary === 'npm') {
-    const sub = tokens[1] || '';
-    if (!['test', 'run', '--version'].includes(sub)) {
-      throw new Error('Only npm test, npm run <script>, and npm --version are allowed.');
+  if (binary === 'node') {
+    for (const token of tokens.slice(1)) {
+      if (BLOCKED_NODE_FLAGS.has(token) || token.startsWith('--inspect')) {
+        throw new Error('Interpreter eval and inspector flags are blocked in the coding workspace.');
+      }
     }
-  }
-  for (const token of tokens.slice(1)) {
-    if (token.startsWith('-')) continue;
-    if (token.includes('..') || token.startsWith('/') || token.startsWith('~')) {
-      throw new Error('Command arguments cannot escape the coding workspace.');
+    if (tokens[1] === '--check' && tokens.length === 3) {
+      assertSafeRelativeArg(tokens[2]);
+      const workspace = sessionWorkspaceDir(sessionId);
+      return {
+        binary: 'node',
+        args: [
+          '--permission',
+          `--allow-fs-read=${workspace}`,
+          '--check',
+          tokens[2]
+        ]
+      };
     }
+    if (tokens[1] === '--test') {
+      const requested = tokens.slice(2);
+      for (const token of requested) {
+        if (token.startsWith('-')) {
+          throw new Error('node --test flags are not allowed in the coding workspace.');
+        }
+        assertSafeRelativeArg(token);
+      }
+      const files = requested.length > 0 ? requested : listWorkspaceTestFiles(sessionId);
+      if (files.length === 0) {
+        throw new Error('No workspace test files were found.');
+      }
+      const runnerPath = fileURLToPath(new URL('./sandbox-test-runner.mjs', import.meta.url));
+      const workspace = sessionWorkspaceDir(sessionId);
+      return {
+        binary: 'node',
+        args: [
+          '--permission',
+          `--allow-fs-read=${workspace}`,
+          `--allow-fs-read=${path.dirname(runnerPath)}`,
+          `--allow-fs-write=${workspace}`,
+          runnerPath,
+          ...files
+        ]
+      };
+    }
+    throw new Error('Only node --check <file> and node --test [files] are allowed.');
   }
+  throw new Error(`Command "${binary}" is not allowed in the coding workspace.`);
 }
 
 export async function runWorkspaceBash(sessionId: string, command: string): Promise<{
@@ -361,10 +445,10 @@ export async function runWorkspaceBash(sessionId: string, command: string): Prom
 }> {
   const cwd = ensureCodingWorkspace(sessionId);
   const tokens = tokenizeCommand(command);
-  assertAllowedCommand(tokens);
+  const invocation = resolveBashInvocation(sessionId, tokens);
 
   return await new Promise((resolve, reject) => {
-    const child = spawn(tokens[0], tokens.slice(1), {
+    const child = spawn(invocation.binary, invocation.args, {
       cwd,
       env: {
         PATH: process.env.PATH || '/usr/bin:/bin',

@@ -22,7 +22,7 @@ import {
   Terminal,
   Youtube
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getFirebaseIdToken } from '../lib/firebase/client.ts';
 import { ConnectorId, ToolInfo } from '../types/agent.ts';
 
@@ -67,6 +67,10 @@ export function ConnectionsView({
     slack: '',
     outlook: ''
   });
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const pausedConnectors = useRef(new Set<string>());
+  const toggleConnectorRef = useRef(onToggleConnector);
+  toggleConnectorRef.current = onToggleConnector;
 
   useEffect(() => {
     let cancelled = false;
@@ -80,7 +84,14 @@ export function ConnectionsView({
           headers
         });
         const data = (await res.json().catch(() => ({}))) as { tokens?: Record<TokenConnectorId, boolean> };
-        if (!cancelled && data.tokens) setTokenStatus(data.tokens);
+        if (!cancelled && data.tokens) {
+          setTokenStatus(data.tokens);
+          for (const provider of TOKEN_CONNECTORS) {
+            if (data.tokens[provider] && !pausedConnectors.current.has(provider)) {
+              toggleConnectorRef.current(provider, true);
+            }
+          }
+        }
       } catch {
         return;
       }
@@ -112,6 +123,7 @@ export function ConnectionsView({
     }
     if (data.tokens) setTokenStatus(data.tokens);
     setTokenDrafts((prev) => ({ ...prev, [provider]: '' }));
+    pausedConnectors.current.delete(provider);
     onToggleConnector(provider, true);
     setStatusFeedback({ type: 'success', message: `${provider} token saved.` });
   };
@@ -353,14 +365,15 @@ export function ConnectionsView({
   );
 
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-6 md:px-8 py-6 sm:py-8 space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b theme-border pb-6">
-        <div className="space-y-1.5">
-          <h1 className="font-display text-2xl font-semibold tracking-[-0.02em] theme-text-primary">
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 md:px-8 py-8 sm:py-10 space-y-7">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <p className="page-kicker">Integrations</p>
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.03em] theme-text-primary">
             Connectors
           </h1>
           <p className="text-sm theme-text-muted max-w-xl leading-relaxed">
-            Inspect which tools are connected, missing permissions, or inactive. Reconnect Google Workspace with one click.
+            See what is connected, what still needs permission, and which tools can write only after you approve.
           </p>
         </div>
 
@@ -466,7 +479,7 @@ export function ConnectionsView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {visibleConnectors.map((conn) => {
           const Icon = conn.icon;
           const isMissingOAuth = conn.requiresGoogleOAuth && !hasGoogleToken;
@@ -483,7 +496,7 @@ export function ConnectionsView({
           return (
             <article
               key={conn.id}
-              className="rounded-xl border theme-border theme-surface p-5 flex flex-col justify-between gap-4"
+              className="rounded-2xl border theme-border theme-surface p-5 flex flex-col justify-between gap-4"
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-3">
@@ -538,6 +551,8 @@ export function ConnectionsView({
                         } else if (isMissingToken) {
                           return;
                         } else {
+                          if (isEnabled) pausedConnectors.current.add(conn.id);
+                          else pausedConnectors.current.delete(conn.id);
                           onToggleConnector(conn.id, !isEnabled);
                         }
                       }}
@@ -578,32 +593,43 @@ export function ConnectionsView({
                 )}
               </div>
 
-              <div className="space-y-2 pt-3 border-t theme-border">
-                <div className="flex items-center justify-between text-[11px] font-mono theme-text-muted">
-                  <span>Scopes</span>
-                  <span className="truncate max-w-[65%]">{conn.scopes.join(', ')}</span>
-                </div>
-                <ul className="space-y-1.5">
-                  {connectorTools.map((t) => (
-                    <li
-                      key={t.name}
-                      className="flex items-center justify-between gap-2 text-xs font-mono theme-text-primary"
-                    >
-                      <span className="truncate">{t.name}</span>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 font-sans text-[11px] font-medium ${
-                          t.risk === 'read'
-                            ? 'status-pill-success'
-                            : t.risk === 'write'
-                              ? 'status-pill-waiting'
-                              : 'status-pill-failed'
-                        }`}
-                      >
-                        {t.risk === 'read' ? 'Read' : t.risk === 'write' ? 'Write' : 'Destructive'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+              <div className="pt-3 border-t theme-border">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedTools((prev) => ({ ...prev, [conn.id]: !prev[conn.id] }))
+                  }
+                  className="flex w-full items-center justify-between text-xs font-medium theme-text-secondary"
+                >
+                  <span>{expandedTools[conn.id] ? 'Hide tools' : 'Show tools'}</span>
+                  <span className="font-mono theme-text-muted">{connectorTools.length}</span>
+                </button>
+                {expandedTools[conn.id] && (
+                  <div className="mt-3 space-y-2">
+                    <p className="text-[11px] theme-text-muted">{conn.scopes.join(' · ')}</p>
+                    <ul className="space-y-1.5">
+                      {connectorTools.map((t) => (
+                        <li
+                          key={t.name}
+                          className="flex items-center justify-between gap-2 text-xs font-mono theme-text-primary"
+                        >
+                          <span className="truncate">{t.name}</span>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 font-sans text-[11px] font-medium ${
+                              t.risk === 'read'
+                                ? 'status-pill-success'
+                                : t.risk === 'write'
+                                  ? 'status-pill-waiting'
+                                  : 'status-pill-failed'
+                            }`}
+                          >
+                            {t.risk === 'read' ? 'Read' : t.risk === 'write' ? 'Write' : 'Destructive'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </article>
           );

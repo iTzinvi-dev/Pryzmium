@@ -1532,9 +1532,9 @@ function VirtualizedChatMessageRow({
     <div style={style} {...ariaAttributes} className="px-4 sm:px-6">
       <div className={`mx-auto max-w-3xl ${compactMessages ? 'pb-3' : 'pb-6'}`}>
         <article
-          className={`rounded-xl border ${compactMessages ? 'p-3.5' : 'p-5'} transition-colors ${
+          className={`rounded-2xl border ${compactMessages ? 'p-3.5' : 'p-5'} transition-colors ${
             isFocusedSearchMatch ? 'theme-border-strong' : 'theme-border'
-          } ${msg.role === 'user' ? 'theme-msg-user ml-6 sm:ml-10' : 'theme-surface mr-1 sm:mr-3'}`}
+          } ${msg.role === 'user' ? 'theme-msg-user ml-8 sm:ml-16' : 'theme-surface mr-1 sm:mr-4'}`}
         >
           <header className="flex flex-wrap items-center justify-between gap-2 text-xs theme-text-muted pb-2.5 border-b theme-border">
             <span className="font-semibold theme-text-primary">
@@ -2149,6 +2149,35 @@ export default function App() {
       setNeedsConsentGate(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const headers: Record<string, string> = {};
+        const idToken = await getFirebaseIdToken();
+        if (idToken) headers['X-Firebase-Id-Token'] = idToken;
+        const res = await fetch(`/api/connections/tokens?uid=${encodeURIComponent(user.uid)}`, {
+          credentials: 'same-origin',
+          headers
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          tokens?: Record<'github' | 'notion' | 'slack' | 'outlook', boolean>;
+        };
+        if (cancelled || !data.tokens) return;
+        for (const provider of ['github', 'notion', 'slack', 'outlook'] as const) {
+          if (data.tokens[provider]) setConnectorEnabled(provider, true);
+        }
+        setConnectedProviders(getConnectedProviders());
+      } catch {
+        return;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
 
   useEffect(() => {
     const unsubscribe = initAuth(async (workspaceUser, token) => {
@@ -4821,12 +4850,12 @@ export default function App() {
         <main className="relative z-10 w-full flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
           <section
             aria-labelledby="auth-heading"
-            className="w-full max-w-[420px] mx-auto my-auto theme-surface border theme-border rounded-xl overflow-hidden animate-view-enter"
+            className="w-full max-w-[440px] mx-auto my-auto theme-surface border theme-border rounded-2xl overflow-hidden animate-view-enter shadow-[var(--surface-shadow)]"
           >
             <header className="border-b theme-border px-6 py-5 space-y-1">
               <h1
                 id="auth-heading"
-                className="font-display text-xl font-semibold tracking-[-0.02em] theme-text-primary"
+                className="font-display text-2xl font-semibold tracking-[-0.03em] theme-text-primary"
               >
                 {authMode === 'signin' ? 'Sign in to Pryzmium' : 'Create your account'}
               </h1>
@@ -5165,7 +5194,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-[100dvh] theme-canvas flex flex-col overflow-hidden">
+    <div className="h-[100dvh] theme-canvas flex overflow-hidden">
       {shortcutsModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -6007,7 +6036,125 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      <header className="sticky top-0 z-30 shrink-0 flex items-center justify-between gap-3 border-b theme-border theme-surface px-3.5 sm:px-5 h-14">
+      <aside className="app-sidebar hidden lg:flex shrink-0 flex-col">
+        <div className="flex h-16 items-center px-4">
+          <button
+            type="button"
+            onClick={() => setActiveTab('workspace')}
+            aria-label="Pryzmium Workspace"
+            className="inline-flex items-center"
+          >
+            <PryzmiumLogo />
+          </button>
+        </div>
+
+        <div className="px-3 pb-3">
+          <button
+            type="button"
+            onClick={handleCreateNewSession}
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl theme-btn-primary px-3 text-sm font-medium"
+          >
+            <MessageSquarePlus className="h-4 w-4" strokeWidth={1.75} />
+            New chat
+          </button>
+        </div>
+
+        <nav aria-label="Primary sections" className="px-3 space-y-1">
+          {(
+            [
+              { id: 'workspace', label: 'Workspace', icon: LayoutGrid },
+              { id: 'code', label: 'Code', icon: Code2 },
+              { id: 'connections', label: 'Connectors', icon: Plug },
+              { id: 'audit', label: 'Audit log', icon: ScrollText }
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-colors ${
+                  active ? 'nav-item-active' : 'theme-text-secondary theme-hover'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>{item.label}</span>
+                {item.id === 'connections' && (
+                  <span
+                    className={`ml-auto h-2 w-2 rounded-full ${
+                      hasGoogleToken ? 'status-dot-active' : 'status-dot-downtime'
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="mt-5 min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+          <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.12em] theme-text-muted">
+            Recent
+          </p>
+          {chats.length === 0 ? (
+            <p className="px-3 text-xs theme-text-muted">No chats yet.</p>
+          ) : (
+            <ul className="space-y-0.5">
+              {chats.slice(0, 14).map((chat) => (
+                <li key={chat.chatId}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveChatId(chat.chatId);
+                      setActiveTab('workspace');
+                    }}
+                    className={`flex h-9 w-full items-center rounded-lg px-3 text-left text-[13px] ${
+                      activeChatId === chat.chatId
+                        ? 'theme-elevated theme-text-primary'
+                        : 'theme-text-secondary theme-hover'
+                    }`}
+                  >
+                    <span className="truncate">{chat.title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="border-t theme-border p-3 space-y-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('settings')}
+            className="flex h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm theme-text-secondary theme-hover"
+          >
+            <Settings className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>Settings</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('profile')}
+            className="flex h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm theme-text-secondary theme-hover"
+          >
+            <User className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">{profile?.displayName || user.displayName || user.email}</span>
+          </button>
+          <button
+            type="button"
+            onClick={logoutUser}
+            className="flex h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm theme-text-secondary theme-hover"
+          >
+            <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>Sign out</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <header className="app-header sticky top-0 z-30 shrink-0 flex items-center justify-between gap-3 border-b theme-border px-3.5 sm:px-5 h-14">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             type="button"
@@ -6015,7 +6162,7 @@ export default function App() {
             aria-expanded={isMenuOpen}
             aria-label="Open navigation and settings menu"
             title="Navigation menu"
-            className={`group relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border touch-manipulation select-none transition-colors ${
+            className={`group relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border touch-manipulation select-none transition-colors lg:hidden ${
               isMenuOpen
                 ? 'theme-btn-primary border-transparent'
                 : 'theme-border theme-elevated theme-hover theme-text-primary'
@@ -6035,20 +6182,20 @@ export default function App() {
               setActiveTab('workspace');
             }}
             aria-label="Pryzmium Workspace"
-            className="inline-flex items-center shrink-0"
+            className="inline-flex items-center shrink-0 lg:hidden"
           >
             <PryzmiumLogo />
           </a>
 
           <span
             aria-hidden="true"
-            className="h-4 w-px shrink-0"
+            className="h-4 w-px shrink-0 lg:hidden"
             style={{ backgroundColor: 'var(--border-strong)' }}
           />
 
           <nav
             aria-label="Primary sections"
-            className="hidden lg:flex items-center gap-1 shrink-0"
+            className="hidden"
           >
             <button
               type="button"
@@ -6158,7 +6305,7 @@ export default function App() {
             type="button"
             onClick={handleCreateNewSession}
             title="Start New Session (Ctrl+Shift+O)"
-            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3 text-xs font-medium whitespace-nowrap shrink-0"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-3 text-xs font-medium whitespace-nowrap shrink-0 lg:hidden"
           >
             <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
             <span className="hidden sm:inline">New chat</span>
@@ -6429,18 +6576,19 @@ export default function App() {
           <main className="flex-1 flex flex-col overflow-hidden theme-canvas">
             <div className="flex-1 min-h-0 flex flex-col">
               {messages.length === 0 ? (
-                <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-8 sm:pt-12 pb-8">
-                  <div className="mx-auto w-full max-w-3xl space-y-6">
-                    <div className="space-y-2">
-                      <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.025em] theme-text-primary">
-                        Pryzmium
+                <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-10 sm:pt-16 pb-8">
+                  <div className="mx-auto w-full max-w-3xl space-y-8">
+                    <div className="space-y-3">
+                      <p className="page-kicker">Workspace</p>
+                      <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] theme-text-primary">
+                        What should we do next?
                       </h1>
-                      <p className="text-sm sm:text-[15px] theme-text-muted max-w-xl leading-relaxed">
-                        Execute multi-step workflows across your code, live web research, and workspace apps with clear approval gates.
+                      <p className="text-[15px] theme-text-muted max-w-xl leading-relaxed">
+                        Ask for a multi-step workflow across code, research, and connected apps. Writes wait for your approval.
                       </p>
                     </div>
 
-                    <div className="rounded-xl border theme-border theme-surface overflow-hidden grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 theme-border">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {[
                         {
                           title: 'Triage inbox & draft replies',
@@ -6484,14 +6632,12 @@ export default function App() {
                           prompt:
                             'Find my latest 5 emails and summarize the key action items clearly.'
                         }
-                      ].map((item, idx) => (
+                      ].map((item) => (
                         <button
                           key={item.title}
                           type="button"
                           onClick={() => handleSendMessage(undefined, item.prompt)}
-                          className={`group flex items-start justify-between gap-3 p-4 sm:p-5 text-left theme-hover transition-colors ${
-                            idx % 2 === 1 ? 'sm:border-l theme-border' : ''
-                          } ${idx >= 2 ? 'sm:border-t theme-border' : ''}`}
+                          className="prompt-tile group flex items-start justify-between gap-3 p-4 text-left"
                         >
                           <div className="space-y-1.5 min-w-0">
                             <p className="text-[15px] font-semibold theme-text-primary leading-snug">
@@ -6604,10 +6750,10 @@ export default function App() {
 
             <form
               onSubmit={(e) => handleSendMessage(e)}
-              className="shrink-0 border-t theme-border theme-surface px-3.5 sm:px-6 pt-3 sm:pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+              className="shrink-0 px-3.5 sm:px-6 pt-2 pb-[max(0.9rem,env(safe-area-inset-bottom))]"
             >
               <div className="mx-auto max-w-3xl space-y-2">
-                <div className="flex items-center gap-2">
+                <div className="composer-shell flex items-center gap-2 p-1.5">
                   <input
                     ref={promptInputRef}
                     type="text"
@@ -6633,7 +6779,7 @@ export default function App() {
                     }}
                     maxLength={limits.maxMessageLength}
                     placeholder="Message Pryzmium…"
-                    className="flex-1 min-w-0 h-11 rounded-lg border theme-border theme-elevated px-3.5 text-[15px] theme-text-primary placeholder:theme-text-muted focus:outline-none"
+                    className="flex-1 min-w-0 h-11 bg-transparent px-3 text-[15px] theme-text-primary placeholder:theme-text-muted focus:outline-none"
                   />
                   <button
                     type="button"
@@ -6641,10 +6787,10 @@ export default function App() {
                     aria-label={isDictating ? 'Stop voice dictation' : 'Start voice dictation'}
                     aria-pressed={isDictating}
                     title={isDictating ? 'Stop voice dictation' : 'Voice dictation'}
-                    className={`inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex h-10 min-w-[40px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isDictating
                         ? 'theme-elevated'
-                        : 'theme-border theme-elevated theme-hover theme-text-secondary'
+                        : 'theme-hover theme-text-secondary'
                     }`}
                     style={
                       isDictating
@@ -6668,7 +6814,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleStopStream}
-                      className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg theme-btn-danger px-4 text-xs font-medium whitespace-nowrap shrink-0"
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl theme-btn-danger px-4 text-xs font-medium whitespace-nowrap shrink-0"
                     >
                       <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>Stop</span>
@@ -6678,7 +6824,7 @@ export default function App() {
                       type="submit"
                       disabled={!promptInput.trim()}
                       title="Send prompt (Ctrl+Enter)"
-                      className="inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-lg theme-btn-primary px-4 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40"
+                      className="inline-flex h-10 min-w-[44px] items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40"
                     >
                       <Send className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span className="hidden sm:inline">Send</span>
@@ -6712,6 +6858,8 @@ export default function App() {
           </main>
         </div>
       )}
+
+      </div>
 
       <CookieConsentBanner hidden={isLegalHubOpen || authPolicyModalOpen || reportIssueModalOpen} />
       {isLegalHubOpen && <LegalHub onBackToApp={closeLegalHub} />}

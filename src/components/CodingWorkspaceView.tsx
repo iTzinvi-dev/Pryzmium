@@ -82,15 +82,15 @@ export function CodingWorkspaceView({ uid, chatId, refreshKey }: CodingWorkspace
   }, [uid, chatId, refreshKey]);
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b theme-border pb-4">
-        <div className="space-y-1">
-          <h1 className="font-display text-xl font-semibold tracking-[-0.02em] theme-text-primary">
+    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5 px-4 py-8 sm:px-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-2">
+          <p className="page-kicker">Sandbox</p>
+          <h1 className="font-display text-3xl font-semibold tracking-[-0.03em] theme-text-primary">
             Coding workspace
           </h1>
           <p className="max-w-2xl text-sm theme-text-secondary">
-            The agent searches, edits, and verifies files here with MiniMax-style coding tools:
-            glob, grep, read, edit, write, bash, and batched run_code.
+            Files, todos, and the current plan for this chat. The agent searches, edits, and checks work here.
           </p>
         </div>
         <button
@@ -110,7 +110,7 @@ export function CodingWorkspaceView({ uid, chatId, refreshKey }: CodingWorkspace
       )}
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[240px_minmax(0,1fr)_240px]">
-        <aside className="rounded-xl border theme-border theme-surface p-3">
+        <aside className="rounded-2xl border theme-border theme-surface p-3">
           <div className="mb-2 flex items-center gap-2 text-xs font-medium theme-text-muted">
             <FolderTree className="h-3.5 w-3.5" strokeWidth={1.75} />
             Files
@@ -135,7 +135,7 @@ export function CodingWorkspaceView({ uid, chatId, refreshKey }: CodingWorkspace
           </ul>
         </aside>
 
-        <section className="min-h-[320px] rounded-xl border theme-border theme-surface p-3">
+        <section className="min-h-[320px] rounded-2xl border theme-border theme-surface p-4">
           <div className="mb-2 flex items-center gap-2 text-xs font-medium theme-text-muted">
             <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
             {selectedPath || 'No file selected'}
@@ -146,7 +146,7 @@ export function CodingWorkspaceView({ uid, chatId, refreshKey }: CodingWorkspace
         </section>
 
         <aside className="space-y-4">
-          <div className="rounded-xl border theme-border theme-surface p-3">
+          <div className="rounded-2xl border theme-border theme-surface p-3">
             <div className="mb-2 flex items-center gap-2 text-xs font-medium theme-text-muted">
               <ListTodo className="h-3.5 w-3.5" strokeWidth={1.75} />
               Todos
@@ -163,7 +163,7 @@ export function CodingWorkspaceView({ uid, chatId, refreshKey }: CodingWorkspace
               </ul>
             )}
           </div>
-          <div className="rounded-xl border theme-border theme-surface p-3">
+          <div className="rounded-2xl border theme-border theme-surface p-3">
             <p className="mb-2 text-xs font-medium theme-text-muted">Plan</p>
             {snapshot?.plan.summary ? (
               <p className="whitespace-pre-wrap text-xs theme-text-secondary">{snapshot.plan.summary}</p>

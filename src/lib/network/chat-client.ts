@@ -58,7 +58,7 @@ export const ChatRequestPayloadSchema = z.object({
 
 export type ValidatedChatRequestPayload = z.infer<typeof ChatRequestPayloadSchema>;
 
-export const CHAT_REQUEST_TIMEOUT_MS = 75_000;
+export const CHAT_REQUEST_TIMEOUT_MS = 120_000;
 
 export type NetworkFailureKind = 'timeout' | 'offline' | 'dns' | 'unreachable' | 'aborted';
 

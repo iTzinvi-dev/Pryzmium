@@ -29,6 +29,7 @@
 - **Live Web Grounding**: Seamlessly verifies up-to-date 2026 facts and citations when prompts require live information or URL context.
 - **Smart Context Compression**: Automatically summarizes older conversation turns and bulky tool outputs while preserving recent turns so long threads stay fast and accurate.
 - **Plugin Agent Harness**: Session logs, prompt assembly, guarded tool pipelines, todo/plan collaboration, skills, scratch files, and bounded subagents, adapted from the MIT-licensed DeepSeek Harness architecture.
+- **MiniMax-Style Coding Agent**: Dedicated `glob`, `grep`, `read`, `edit`, `write`, and `bash` tools, batched `run_code` reads, plan mode, and explore/worker/verifier delegation over a per-user coding workspace.
 
 ---
 
@@ -121,8 +122,9 @@ Pryzmium executes live actions across external APIs and Google Workspace on your
 │   │   ├── GovernanceView.tsx           # Profile, 24h rate caps, and data wipe
 │   │   ├── LegalSecurityModal.tsx       # Compliance & policy gate
 │   │   ├── ModelSelectorModal.tsx       # Workspace model selector
+│   │   ├── CodingWorkspaceView.tsx      # Per-user coding workspace file, todo, and plan browser
 │   │   └── PryzmiumLogo.tsx             # Two-tone typographic brand wordmark
-│   ├── harness/                         # Plugin agent harness: kernel, session log, tools, skills
+│   ├── harness/                         # Plugin agent harness plus MiniMax-style coding tools
 │   ├── lib/
 │   │   ├── agent/loop.ts                # Compatibility entry that runs the plugin harness
 │   │   ├── firebase/
@@ -195,9 +197,11 @@ Pryzmium runs chat turns through `src/harness`, a hosted plugin runtime modeled 
 - The session log is the source of model-visible history for the current turn.
 - Tool calls pass through pre-execute policy, timeouts, post-execute wrapping, and untrusted-data isolation.
 - Complex work can enter plan mode, keep a todo list, load a skill, write scratch files, or delegate a child task.
-- Write and destructive Workspace actions still pause on the signed confirmation card.
+- Coding turns use MiniMax Code's agentic style: search before editing, prefer dedicated file tools over bash, batch independent reads, verify before declaring done, and delegate explore/worker/verifier only when a child agent buys a concrete advantage.
+- The Code tab shows the current workspace files, todos, and plan after each turn.
+- Write and destructive Workspace actions still pause on the signed confirmation card. Coding-workspace edits stay inside the user's sandbox and do not leave the server.
 
-See `third_party/deepseek-harness/NOTICE.md` for license attribution.
+See `third_party/deepseek-harness/NOTICE.md` and `third_party/minimax-code/NOTICE.md` for license attribution.
 
 ---
 

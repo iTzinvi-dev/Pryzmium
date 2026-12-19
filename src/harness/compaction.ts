@@ -40,8 +40,23 @@ export function compactHarnessMessages(
     maxRecentToolChars: TOOL_RESULT_SOFT_LIMIT
   });
 
+  const preservedCommands = pruned
+    .filter((message) => message.role === 'assistant' || message.role === 'tool')
+    .map((message) => message.content)
+    .filter((content) => /\[Invoking tool\(s\):|npm test|exitCode|ROLE_MISMATCH|VERDICT:/.test(content))
+    .slice(-6)
+    .map((content) => content.replace(/\s+/g, ' ').slice(0, 220));
+
+  if (preservedCommands.length > 0) {
+    compressed.messages.unshift({
+      role: 'assistant',
+      content: `[Preserved commands and dead ends]\n${preservedCommands.join('\n')}`
+    });
+  }
+
   const summaryMessage = compressed.messages.find((message) =>
-    message.content.startsWith('[Earlier Context Summary')
+    message.content.startsWith('[Earlier Context Summary') ||
+    message.content.startsWith('[Preserved commands and dead ends]')
   );
 
   return {

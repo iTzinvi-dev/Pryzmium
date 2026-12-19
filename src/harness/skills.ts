@@ -11,11 +11,12 @@ export const HARNESS_SKILLS: HarnessSkill[] = [
     title: 'Frontier coding',
     description: 'Plan, implement, and verify complete production code.',
     body: `Use this skill for software engineering work.
-1. Restate the goal, constraints, and acceptance checks.
-2. Write a short todo list before editing or generating code.
-3. Produce complete, runnable code with imports, types, and error handling.
-4. Call out edge cases: empty input, timeouts, concurrency, and auth.
-5. Prefer small, typed modules and 2-space indentation.`
+1. Search the workspace with grep or glob before editing unfamiliar files.
+2. Read the relevant code, then make the smallest coherent change.
+3. Prefer read, edit, and write over bash for file work.
+4. Verify with the highest-signal tests or checks after the change.
+5. Report what succeeded, failed, was skipped, and remains unverified.
+6. Delegate explore, worker, or verifier only when a child agent buys a concrete advantage.`
   },
   {
     name: 'ui-design',

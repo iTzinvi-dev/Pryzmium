@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
+import { isBlockedHostname, safeFetchText } from '../security/ssrf.ts';
 
 export type RiskLevel = 'read' | 'write' | 'destructive';
 export type ConnectorId =
@@ -266,23 +267,7 @@ export const ALL_TOOLS: AgentTool[] = [
         };
       }
 
-      const host = parsedUrl.hostname.toLowerCase();
-      const isPrivateOrLocal =
-        host === 'localhost' ||
-        host.endsWith('.local') ||
-        host.endsWith('.internal') ||
-        host === '0.0.0.0' ||
-        host === '127.0.0.1' ||
-        host === '[::1]' ||
-        host === '169.254.169.254' ||
-        host === 'metadata.google.internal' ||
-        /^127\./.test(host) ||
-        /^10\./.test(host) ||
-        /^192\.168\./.test(host) ||
-        /^169\.254\./.test(host) ||
-        /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host);
-
-      if (isPrivateOrLocal) {
+      if (isBlockedHostname(parsedUrl.hostname)) {
         return {
           ok: false,
           error: 'SSRF protection blocked access to private, loopback, or metadata hosts.',
@@ -290,41 +275,28 @@ export const ALL_TOOLS: AgentTool[] = [
         };
       }
 
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      try {
-        const res = await fetch(parsedUrl.toString(), {
-          signal: controller.signal,
-          redirect: 'error',
-          headers: { 'User-Agent': 'VektorAgentSafeFetch/1.0' }
-        });
-        if (!res.ok) {
-          return {
-            ok: false,
-            error: `HTTP ${res.status} when fetching URL.`,
-            auditSummary: `Web fetch HTTP ${res.status} (${parsedUrl.hostname})`
-          };
-        }
-        const text = await res.text();
-        const excerpt = stripHtmlAndTrim(text, 2200);
-        return {
-          ok: true,
-          data: {
-            url: parsedUrl.toString(),
-            status: res.status,
-            excerpt
-          },
-          auditSummary: `Fetched public page (${parsedUrl.hostname}, ${excerpt.length} chars)`
-        };
-      } catch (err) {
+      const fetched = await safeFetchText(rawUrl, {
+        timeoutMs: 8000,
+        maxBytes: 512 * 1024,
+        userAgent: 'VektorAgentSafeFetch/1.0'
+      });
+      if (!fetched.ok) {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : 'Unable to fetch webpage.',
-          auditSummary: 'Web fetch failed'
+          error: fetched.error || 'Unable to fetch webpage.',
+          auditSummary: `Web fetch blocked or failed (${parsedUrl.hostname})`
         };
-      } finally {
-        clearTimeout(timer);
       }
+      const excerpt = stripHtmlAndTrim(fetched.text, 2200);
+      return {
+        ok: true,
+        data: {
+          url: fetched.url,
+          status: fetched.status,
+          excerpt
+        },
+        auditSummary: `Fetched public page (${parsedUrl.hostname}, ${excerpt.length} chars)`
+      };
     }
   },
   {

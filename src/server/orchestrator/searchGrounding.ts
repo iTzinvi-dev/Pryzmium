@@ -1,4 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { safeFetchText } from '../../lib/security/ssrf.ts';
+import { wrapUntrustedToolData } from '../../lib/security/untrusted.ts';
 
 export interface GroundedSourceItem {
   title: string;
@@ -39,76 +41,27 @@ function getGroundingClient(): GoogleGenAI {
   return groundingClient;
 }
 
-function isPrivateOrBlockedHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return (
-    host === 'localhost' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host === '0.0.0.0' ||
-    host === '127.0.0.1' ||
-    host === '[::1]' ||
-    host === '169.254.169.254' ||
-    host === 'metadata.google.internal' ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host)
-  );
-}
-
 export async function safeExternalFetchUrl(rawUrl: string): Promise<{
   ok: boolean;
   url: string;
   excerpt: string;
 }> {
-  try {
-    const parsedUrl = new URL(rawUrl);
-    if (parsedUrl.protocol !== 'https:') {
-      return { ok: false, url: rawUrl, excerpt: '' };
-    }
-    if (parsedUrl.port && parsedUrl.port !== '443') {
-      return { ok: false, url: rawUrl, excerpt: '' };
-    }
-    if (isPrivateOrBlockedHost(parsedUrl.hostname)) {
-      return { ok: false, url: rawUrl, excerpt: '' };
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5_500);
-    try {
-      const res = await fetch(parsedUrl.toString(), {
-        signal: controller.signal,
-        redirect: 'error',
-        headers: { 'User-Agent': 'PryzmiumSafeFetch/1.0' }
-      });
-      if (!res.ok) {
-        return { ok: false, url: parsedUrl.toString(), excerpt: '' };
-      }
-      const rawHtml = await res.text();
-      const plain = rawHtml
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 1800);
-      return { ok: true, url: parsedUrl.toString(), excerpt: plain };
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return { ok: false, url: rawUrl, excerpt: '' };
+  const fetched = await safeFetchText(rawUrl, {
+    timeoutMs: 5_500,
+    maxBytes: 512 * 1024,
+    userAgent: 'PryzmiumSafeFetch/1.0'
+  });
+  if (!fetched.ok) {
+    return { ok: false, url: fetched.url || rawUrl, excerpt: '' };
   }
-}
-
-function escapeXmlAttribute(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  const plain = fetched.text
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1800);
+  return { ok: true, url: fetched.url, excerpt: plain };
 }
 
 export async function executeSearchGrounding(params: {
@@ -243,19 +196,22 @@ export async function executeSearchGrounding(params: {
   const topSources = sources.slice(0, 8);
   const queriesSummary = webSearchQueries.length > 0 ? webSearchQueries : [cleanQuery];
 
-  const compactGroundingXml =
+  const groundingBody =
     answerText || topSources.length > 0
       ? [
-          `<verified_search_grounding date="${liveDateUtc}" queries="${escapeXmlAttribute(queriesSummary.join(' | '))}">`,
-          answerText ? `<facts>\n${answerText}\n</facts>` : '',
+          `date=${liveDateUtc}`,
+          `queries=${queriesSummary.join(' | ')}`,
+          answerText ? `facts:\n${answerText}` : '',
           topSources.length > 0
-            ? `<sources>\n${topSources.map((s) => `- ${s.title}: ${s.uri}`).join('\n')}\n</sources>`
-            : '',
-          `</verified_search_grounding>`
+            ? `sources:\n${topSources.map((s) => `- ${s.title}: ${s.uri}`).join('\n')}`
+            : ''
         ]
           .filter(Boolean)
           .join('\n')
       : '';
+  const compactGroundingXml = groundingBody
+    ? wrapUntrustedToolData('web_grounding', groundingBody)
+    : '';
 
   return {
     ok: Boolean(compactGroundingXml),

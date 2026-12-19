@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import dns from 'node:dns';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { runBoundedAgentLoop } from './src/lib/agent/loop.ts';
@@ -39,6 +41,7 @@ import {
   buildSessionCookieHeader,
   createServerSessionToken,
   extractTrustedClientIp,
+  isConfiguredDeploymentHost,
   normalizeHostHeader,
   RequestSecurityContext,
   resolveConfiguredTrustProxyHops,
@@ -75,9 +78,7 @@ import {
   getUserModelUsageSnapshot,
   PROVIDER_DAILY_LIMITS_24H,
   RATE_LIMIT_CONFIG,
-  resetUserQuotaRecord,
-  SIGN_IN_LIMIT_CONFIG,
-  syncUserQuotaBaseline
+  SIGN_IN_LIMIT_CONFIG
 } from './src/lib/security/ratelimit.ts';
 import {
   ALL_TOOLS,
@@ -95,6 +96,48 @@ interface ServerAuthAccount {
 }
 
 const serverAuthAccountsByEmail = new Map<string, ServerAuthAccount>();
+const AUTH_STORE_PATH =
+  process.env.AUTH_STORE_PATH || path.resolve(process.cwd(), '.data', 'auth-accounts.json');
+const DUMMY_PASSWORD_SALT = crypto.randomBytes(16).toString('hex');
+let dummyPasswordHash = '';
+
+function isAiKillSwitchEnabled(): boolean {
+  const raw = (process.env.AI_GLOBAL_KILL_SWITCH || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+}
+
+function loadServerAuthAccounts(): void {
+  try {
+    const raw = fs.readFileSync(AUTH_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as ServerAuthAccount[];
+    if (!Array.isArray(parsed)) return;
+    for (const account of parsed) {
+      if (!account || typeof account !== 'object') continue;
+      if (typeof account.email !== 'string' || typeof account.uid !== 'string') continue;
+      if (typeof account.passwordSalt !== 'string' || typeof account.passwordHash !== 'string') continue;
+      serverAuthAccountsByEmail.set(account.email.toLowerCase(), {
+        ...account,
+        email: account.email.toLowerCase()
+      });
+    }
+  } catch {
+    return;
+  }
+}
+
+function persistServerAuthAccounts(): void {
+  const dir = path.dirname(AUTH_STORE_PATH);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmpPath = `${AUTH_STORE_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify([...serverAuthAccountsByEmail.values()]), {
+    encoding: 'utf8',
+    mode: 0o600
+  });
+  fs.renameSync(tmpPath, AUTH_STORE_PATH);
+  fs.chmodSync(AUTH_STORE_PATH, 0o600);
+}
+
+loadServerAuthAccounts();
 const acceptedConsentUids = new Set<string>();
 const acceptedConsentEmails = new Set<string>();
 const usedConfirmationSignatures = new Map<string, number>();
@@ -109,6 +152,7 @@ interface SharedChatMessageItem {
 
 interface SharedChatSnapshot {
   shareId: string;
+  ownerUid: string;
   chatId: string;
   title: string;
   modelId: string;
@@ -133,14 +177,15 @@ function resolveRequestHost(req: Request): string {
   const trustHops = resolveConfiguredTrustProxyHops();
   if (trustHops >= 1 && trustHops <= 5) {
     const forwardedHost = req.headers['x-forwarded-host'];
-    if (typeof forwardedHost === 'string' && forwardedHost.trim()) {
-      const normalized = normalizeHostHeader(forwardedHost);
-      if (normalized) {
+    const rawForwarded = Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost;
+    if (typeof rawForwarded === 'string' && rawForwarded.trim()) {
+      const normalized = normalizeHostHeader(rawForwarded);
+      if (normalized && isConfiguredDeploymentHost(normalized)) {
         return normalized;
       }
     }
   }
-  return normalizeHostHeader(req.headers.host);
+  return normalizeHostHeader(typeof req.headers.host === 'string' ? req.headers.host : undefined);
 }
 
 function isRequestSecure(req: Request): boolean {
@@ -229,18 +274,70 @@ function enforceRateLimitBucket(
   return true;
 }
 
-function hashPasswordScrypt(password: string, saltHex?: string): { salt: string; hash: string } {
-  const salt = saltHex || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash: derived };
+function scryptKey(password: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(
+      password,
+      salt,
+      64,
+      { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 },
+      (err, derived) => {
+        if (err || !derived) {
+          reject(err || new Error('scrypt failed'));
+          return;
+        }
+        resolve(derived);
+      }
+    );
+  });
 }
 
-function verifyPasswordScrypt(password: string, salt: string, expectedHash: string): boolean {
-  const { hash } = hashPasswordScrypt(password, salt);
+async function hashPasswordScrypt(
+  password: string,
+  saltHex?: string
+): Promise<{ salt: string; hash: string }> {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = await scryptKey(password, salt);
+  return { salt, hash: derived.toString('hex') };
+}
+
+async function verifyPasswordScrypt(
+  password: string,
+  salt: string,
+  expectedHash: string
+): Promise<boolean> {
+  const { hash } = await hashPasswordScrypt(password, salt);
   const a = Buffer.from(hash, 'hex');
   const b = Buffer.from(expectedHash, 'hex');
-  if (a.length !== b.length) return false;
+  if (a.length !== b.length || a.length === 0) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+async function burnPasswordCheck(password: string): Promise<void> {
+  if (!dummyPasswordHash) {
+    const hashed = await hashPasswordScrypt('not-a-real-password', DUMMY_PASSWORD_SALT);
+    dummyPasswordHash = hashed.hash;
+  }
+  await verifyPasswordScrypt(password, DUMMY_PASSWORD_SALT, dummyPasswordHash);
+}
+
+function publicShareSnapshot(snapshot: SharedChatSnapshot) {
+  const { ownerUid: _ownerUid, ...publicSnapshot } = snapshot;
+  return publicSnapshot;
+}
+
+function claimConfirmationSignature(
+  signature: string,
+  expiresAtMs: number
+): 'replay' | 'full' | 'ok' {
+  const now = Date.now();
+  for (const [sig, exp] of usedConfirmationSignatures) {
+    if (exp <= now) usedConfirmationSignatures.delete(sig);
+  }
+  if (usedConfirmationSignatures.has(signature)) return 'replay';
+  if (usedConfirmationSignatures.size >= MAX_STORE_ENTRIES) return 'full';
+  usedConfirmationSignatures.set(signature, expiresAtMs);
+  return 'ok';
 }
 
 function buildModelsListForUser(uid?: string, catalogOverride?: ModelRegistryEntry[]) {
@@ -435,6 +532,7 @@ app.use(express.json({ limit: '256kb' }));
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Content-Security-Policy', buildContentSecurityPolicyHeader());
     if (req.path.startsWith('/api/')) {
@@ -501,7 +599,7 @@ app.use(express.json({ limit: '256kb' }));
     });
   });
 
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', async (req, res) => {
     if (!enforceRateLimitBucket(req, res, 'signin')) {
       return;
     }
@@ -529,10 +627,25 @@ app.use(express.json({ limit: '256kb' }));
       return;
     }
 
+    if (serverAuthAccountsByEmail.size >= MAX_STORE_ENTRIES) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'INTERNAL_SERVER_ERROR',
+          statusCode: 503,
+          title: 'Account storage full',
+          message: 'New registrations are paused because the local account store is full.',
+          hint: 'Existing accounts are kept. An operator must move accounts to a shared store before more can be created.'
+        })
+      );
+      return;
+    }
+
     const uid = `usr_${crypto.createHash('sha256').update(normalizedEmail).digest('hex').slice(0, 20)}`;
     const displayName =
       parsed.data.displayName || normalizedEmail.split('@')[0] || 'Workspace Operator';
-    const { salt, hash } = hashPasswordScrypt(parsed.data.password);
+    const { salt, hash } = await hashPasswordScrypt(parsed.data.password);
 
     const account: ServerAuthAccount = {
       uid,
@@ -543,11 +656,8 @@ app.use(express.json({ limit: '256kb' }));
       createdAt: new Date().toISOString()
     };
 
-    if (serverAuthAccountsByEmail.size >= MAX_STORE_ENTRIES) {
-      const oldestKey = serverAuthAccountsByEmail.keys().next().value;
-      if (oldestKey) serverAuthAccountsByEmail.delete(oldestKey);
-    }
     serverAuthAccountsByEmail.set(normalizedEmail, account);
+    persistServerAuthAccounts();
     acceptedConsentUids.add(uid);
     acceptedConsentEmails.add(normalizedEmail);
 
@@ -572,14 +682,13 @@ app.use(express.json({ limit: '256kb' }));
         uid,
         email: normalizedEmail,
         displayName,
-        emailVerified: true,
+        emailVerified: false,
         isServerSession: true
-      },
-      sessionToken
+      }
     });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     if (!enforceRateLimitBucket(req, res, 'signin')) {
       return;
     }
@@ -595,40 +704,28 @@ app.use(express.json({ limit: '256kb' }));
     }
 
     const normalizedEmail = parsed.data.email.toLowerCase();
-    let existing = serverAuthAccountsByEmail.get(normalizedEmail);
+    const existing = serverAuthAccountsByEmail.get(normalizedEmail);
+    const passwordOk = existing
+      ? await verifyPasswordScrypt(
+          parsed.data.password,
+          existing.passwordSalt,
+          existing.passwordHash
+        )
+      : false;
     if (!existing) {
-      const uid = `usr_${crypto.createHash('sha256').update(normalizedEmail).digest('hex').slice(0, 20)}`;
-      const displayName = normalizedEmail.split('@')[0] || 'Workspace Operator';
-      const { salt, hash } = hashPasswordScrypt(parsed.data.password);
-      existing = {
-        uid,
-        email: normalizedEmail,
-        displayName,
-        passwordSalt: salt,
-        passwordHash: hash,
-        createdAt: new Date().toISOString()
-      };
-      serverAuthAccountsByEmail.set(normalizedEmail, existing);
-      acceptedConsentUids.add(uid);
-      acceptedConsentEmails.add(normalizedEmail);
-    } else {
-      const valid = verifyPasswordScrypt(
-        parsed.data.password,
-        existing.passwordSalt,
-        existing.passwordHash
+      await burnPasswordCheck(parsed.data.password);
+    }
+    if (!existing || !passwordOk) {
+      sendCustomError(
+        req,
+        res,
+        createAuthError(
+          'Invalid email or password.',
+          'AUTH_INVALID_CREDENTIALS',
+          'Check the email and password, or create an account first.'
+        )
       );
-      if (!valid) {
-        sendCustomError(
-          req,
-          res,
-          createAuthError(
-            'Incorrect password. Please double-check your password and try again.',
-            'AUTH_INVALID_CREDENTIALS',
-            'Verify Caps Lock is off and re-enter your password.'
-          )
-        );
-        return;
-      }
+      return;
     }
 
     const sessionToken = createServerSessionToken({
@@ -653,10 +750,9 @@ app.use(express.json({ limit: '256kb' }));
         uid: existing.uid,
         email: existing.email,
         displayName: existing.displayName,
-        emailVerified: true,
+        emailVerified: false,
         isServerSession: true
-      },
-      sessionToken
+      }
     });
   });
 
@@ -669,6 +765,37 @@ app.use(express.json({ limit: '256kb' }));
       buildClearSessionCookieHeader({ isSecure: isRequestSecure(req) })
     );
     res.json({ ok: true });
+  });
+
+  app.get('/api/auth/session', async (req, res) => {
+    if (!enforceRateLimitBucket(req, res, 'auth')) {
+      return;
+    }
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid) {
+      res.json({ ok: true, user: null });
+      return;
+    }
+    const account = [...serverAuthAccountsByEmail.values()].find((item) => item.uid === verified.uid);
+    const isServerSession = Boolean(account || verified.displayName);
+    if (!isServerSession) {
+      res.json({ ok: true, user: null });
+      return;
+    }
+    res.json({
+      ok: true,
+      user: {
+        uid: verified.uid,
+        email: verified.email || account?.email || null,
+        displayName: verified.displayName || account?.displayName || 'Workspace Operator',
+        emailVerified: false,
+        isServerSession: true
+      }
+    });
   });
 
   app.get('/api/auth/consent', async (req, res) => {
@@ -692,10 +819,10 @@ app.use(express.json({ limit: '256kb' }));
     const verified = await verifyFirebaseIdTokenHeader({
       idTokenHeader: getIdTokenHeader(req),
       cookieHeader: req.headers.cookie,
-      expectedUid: uid || email,
+      expectedUid: uid || undefined,
       requestContext: buildRequestSecurityContext(req)
     });
-    if (!verified.valid) {
+    if (!verified.valid || !verified.uid) {
       sendCustomError(
         req,
         res,
@@ -706,10 +833,18 @@ app.use(express.json({ limit: '256kb' }));
       );
       return;
     }
+    if (email && verified.email && email !== verified.email) {
+      sendCustomError(
+        req,
+        res,
+        createForbiddenError('Consent status can only be read for the signed-in account.')
+      );
+      return;
+    }
 
     const accepted =
-      (Boolean(uid) && acceptedConsentUids.has(uid)) ||
-      (Boolean(email) && acceptedConsentEmails.has(email));
+      acceptedConsentUids.has(verified.uid) ||
+      (Boolean(verified.email) && acceptedConsentEmails.has(verified.email as string));
 
     res.json({ ok: true, accepted });
   });
@@ -737,10 +872,10 @@ app.use(express.json({ limit: '256kb' }));
     const verified = await verifyFirebaseIdTokenHeader({
       idTokenHeader: getIdTokenHeader(req),
       cookieHeader: req.headers.cookie,
-      expectedUid: uid || email,
+      expectedUid: uid || undefined,
       requestContext: buildRequestSecurityContext(req)
     });
-    if (!verified.valid) {
+    if (!verified.valid || !verified.uid) {
       sendCustomError(
         req,
         res,
@@ -751,20 +886,32 @@ app.use(express.json({ limit: '256kb' }));
       );
       return;
     }
-
-    if (uid) {
-      if (acceptedConsentUids.size >= MAX_STORE_ENTRIES) {
-        const oldest = acceptedConsentUids.values().next().value;
-        if (oldest) acceptedConsentUids.delete(oldest);
-      }
-      acceptedConsentUids.add(uid);
+    if (email && verified.email && email !== verified.email) {
+      sendCustomError(
+        req,
+        res,
+        createForbiddenError('Consent can only be recorded for the signed-in account.')
+      );
+      return;
     }
-    if (email) {
-      if (acceptedConsentEmails.size >= MAX_STORE_ENTRIES) {
-        const oldest = acceptedConsentEmails.values().next().value;
-        if (oldest) acceptedConsentEmails.delete(oldest);
-      }
-      acceptedConsentEmails.add(email);
+
+    if (acceptedConsentUids.size >= MAX_STORE_ENTRIES && !acceptedConsentUids.has(verified.uid)) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'INTERNAL_SERVER_ERROR',
+          statusCode: 503,
+          title: 'Consent store full',
+          message: 'Consent could not be recorded because the in-memory store is full.',
+          hint: 'Retry after the server restarts with a durable consent store.'
+        })
+      );
+      return;
+    }
+    acceptedConsentUids.add(verified.uid);
+    if (verified.email) {
+      acceptedConsentEmails.add(verified.email);
     }
     res.json({ ok: true, accepted: true });
   });
@@ -791,22 +938,6 @@ app.use(express.json({ limit: '256kb' }));
         )
       );
       return;
-    }
-
-    const clientRequestsToday =
-      typeof req.query.requestsToday === 'string' ? Number(req.query.requestsToday) : undefined;
-    const clientTokensToday =
-      typeof req.query.tokensToday === 'string' ? Number(req.query.tokensToday) : undefined;
-
-    if (
-      (typeof clientRequestsToday === 'number' && Number.isFinite(clientRequestsToday)) ||
-      (typeof clientTokensToday === 'number' && Number.isFinite(clientTokensToday))
-    ) {
-      syncUserQuotaBaseline({
-        uid: verified.uid,
-        clientRequestsToday,
-        clientTokensToday
-      });
     }
 
     const snapshot = getUserModelUsageSnapshot(verified.uid);
@@ -853,13 +984,15 @@ app.use(express.json({ limit: '256kb' }));
       return;
     }
 
-    resetUserQuotaRecord(verified.uid);
-    res.json({
-      ok: true,
-      quota: getUserModelUsageSnapshot(verified.uid),
-      models: buildModelsListForUser(verified.uid),
-      limits: RATE_LIMIT_CONFIG
-    });
+    sendCustomError(
+      req,
+      res,
+      createForbiddenError(
+        'Usage quota cannot be cleared by the client.',
+        'FORBIDDEN_ACTION',
+        'Daily limits reset automatically at 00:00 UTC.'
+      )
+    );
   });
 
   app.post('/api/shares', async (req, res) => {
@@ -895,15 +1028,30 @@ app.use(express.json({ limit: '256kb' }));
     }
 
     const data = parsed.data;
-    const shareId =
-      data.shareId ||
-      `shr_${crypto.createHash('sha256').update(`${verified.uid}:${data.chatId}`).digest('hex').slice(0, 16)}`;
-
     const nowIso = new Date().toISOString();
-    const existing = sharedChatsStore.get(shareId);
+    const existing = [...sharedChatsStore.values()].find(
+      (item) => item.ownerUid === verified.uid && item.chatId === data.chatId
+    );
+    const shareId = existing?.shareId || `shr_${crypto.randomBytes(16).toString('hex')}`;
+
+    if (!existing && sharedChatsStore.size >= MAX_STORE_ENTRIES) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'INTERNAL_SERVER_ERROR',
+          statusCode: 503,
+          title: 'Share store full',
+          message: 'A new share link could not be created because the store is full.',
+          hint: 'Update an existing shared chat or retry after older links expire.'
+        })
+      );
+      return;
+    }
 
     const snapshot: SharedChatSnapshot = {
       shareId,
+      ownerUid: verified.uid,
       chatId: data.chatId,
       title: data.title,
       modelId: data.modelId,
@@ -914,12 +1062,8 @@ app.use(express.json({ limit: '256kb' }));
       messages: data.messages
     };
 
-    if (!sharedChatsStore.has(shareId) && sharedChatsStore.size >= MAX_STORE_ENTRIES) {
-      const oldestKey = sharedChatsStore.keys().next().value;
-      if (oldestKey) sharedChatsStore.delete(oldestKey);
-    }
     sharedChatsStore.set(shareId, snapshot);
-    res.json({ ok: true, shareId, share: snapshot });
+    res.json({ ok: true, shareId, share: publicShareSnapshot(snapshot) });
   });
 
   app.get('/api/shares/:shareId', (req, res) => {
@@ -953,7 +1097,7 @@ app.use(express.json({ limit: '256kb' }));
       );
       return;
     }
-    res.json({ ok: true, share: snapshot });
+    res.json({ ok: true, share: publicShareSnapshot(snapshot) });
   });
 
   app.post('/api/chat', async (req, res) => {
@@ -986,7 +1130,7 @@ app.use(express.json({ limit: '256kb' }));
         expectedUid: uid,
         requestContext: buildRequestSecurityContext(req)
       });
-      if (!idCheck.valid) {
+      if (!idCheck.valid || !idCheck.uid || idCheck.uid !== uid) {
         sendCustomError(
           req,
           res,
@@ -999,10 +1143,26 @@ app.use(express.json({ limit: '256kb' }));
         return;
       }
 
+      if (isAiKillSwitchEnabled()) {
+        sendCustomError(
+          req,
+          res,
+          new AppError({
+            code: 'UPSTREAM_PROVIDER_ERROR',
+            statusCode: 503,
+            title: 'AI gateway disabled',
+            message: 'Model invocation is halted by AI_GLOBAL_KILL_SWITCH.',
+            hint: 'An operator must clear AI_GLOBAL_KILL_SWITCH before chat can resume.'
+          })
+        );
+        return;
+      }
+
+      const actorUid = idCheck.uid;
       const estimatedInputTokens = Math.ceil(
         (message.length + JSON.stringify(history).length) / 4
       );
-      const quota = checkAndConsumeRateLimit(uid, modelId, estimatedInputTokens);
+      const quota = checkAndConsumeRateLimit(actorUid, modelId, estimatedInputTokens);
       if (!quota.allowed) {
         sendCustomError(
           req,
@@ -1122,7 +1282,7 @@ app.use(express.json({ limit: '256kb' }));
       expectedUid: uid,
       requestContext: buildRequestSecurityContext(req)
     });
-    if (!idCheck.valid) {
+    if (!idCheck.valid || !idCheck.uid || idCheck.uid !== uid) {
       sendCustomError(
         req,
         res,
@@ -1131,6 +1291,21 @@ app.use(express.json({ limit: '256kb' }));
           'AUTH_TOKEN_EXPIRED',
           'Your session token expired or did not match your UID. Sign out and sign back in.'
         )
+      );
+      return;
+    }
+
+    if (isAiKillSwitchEnabled()) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'UPSTREAM_PROVIDER_ERROR',
+          statusCode: 503,
+          title: 'AI gateway disabled',
+          message: 'Model invocation is halted by AI_GLOBAL_KILL_SWITCH.',
+          hint: 'An operator must clear AI_GLOBAL_KILL_SWITCH before chat can resume.'
+        })
       );
       return;
     }
@@ -1366,7 +1541,7 @@ app.use(express.json({ limit: '256kb' }));
         expectedUid: uid,
         requestContext: buildRequestSecurityContext(req)
       });
-      if (!idCheck.valid) {
+      if (!idCheck.valid || !idCheck.uid || idCheck.uid !== uid) {
         sendCustomError(
           req,
           res,
@@ -1376,25 +1551,6 @@ app.use(express.json({ limit: '256kb' }));
       }
 
       const now = Date.now();
-      for (const [sig, exp] of usedConfirmationSignatures.entries()) {
-        if (exp <= now) {
-          usedConfirmationSignatures.delete(sig);
-        }
-      }
-
-      if (usedConfirmationSignatures.has(serverSignature)) {
-        sendCustomError(
-          req,
-          res,
-          createConflictError(
-            'This confirmation action has already been processed.',
-            'FORBIDDEN_ACTION',
-            'Each confirmation card can only be approved or rejected once.'
-          )
-        );
-        return;
-      }
-
       if (now > expiresAtMs) {
         sendCustomError(
           req,
@@ -1447,11 +1603,33 @@ app.use(express.json({ limit: '256kb' }));
         return;
       }
 
-      if (usedConfirmationSignatures.size >= MAX_STORE_ENTRIES) {
-        const oldestKey = usedConfirmationSignatures.keys().next().value;
-        if (oldestKey) usedConfirmationSignatures.delete(oldestKey);
+      const claim = claimConfirmationSignature(serverSignature, expiresAtMs);
+      if (claim === 'replay') {
+        sendCustomError(
+          req,
+          res,
+          createConflictError(
+            'This confirmation action has already been processed.',
+            'FORBIDDEN_ACTION',
+            'Each confirmation card can only be approved or rejected once.'
+          )
+        );
+        return;
       }
-      usedConfirmationSignatures.set(serverSignature, expiresAtMs);
+      if (claim === 'full') {
+        sendCustomError(
+          req,
+          res,
+          new AppError({
+            code: 'INTERNAL_SERVER_ERROR',
+            statusCode: 503,
+            title: 'Confirmation store full',
+            message: 'This confirmation could not be recorded because unexpired single-use signatures filled the store.',
+            hint: 'Retry after existing confirmation cards expire.'
+          })
+        );
+        return;
+      }
 
       if (decision === 'reject') {
         res.json({
@@ -1571,7 +1749,7 @@ app.use(express.json({ limit: '256kb' }));
         expectedUid: uid,
         requestContext: buildRequestSecurityContext(req)
       });
-      if (!idCheck.valid) {
+      if (!idCheck.valid || !idCheck.uid || idCheck.uid !== uid) {
         sendCustomError(
           req,
           res,
@@ -1769,7 +1947,7 @@ app.use(express.json({ limit: '256kb' }));
       expectedUid: parsed.data.uid,
       requestContext: buildRequestSecurityContext(req)
     });
-    if (!verified.valid) {
+    if (!verified.valid || !verified.uid || verified.uid !== parsed.data.uid) {
       sendCustomError(
         req,
         res,
@@ -1850,7 +2028,10 @@ async function startServer() {
   });
 }
 
-if (!process.env.VERCEL) {
+const invokedDirectly = process.argv.some(
+  (arg) => arg.endsWith('server.ts') || arg.endsWith('server.js')
+);
+if (invokedDirectly && !process.env.VERCEL) {
   startServer();
 }
 

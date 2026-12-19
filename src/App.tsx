@@ -2086,12 +2086,6 @@ export default function App() {
           headers['X-Firebase-Id-Token'] = idToken;
         }
         const params = new URLSearchParams({ uid: user.uid });
-        if (typeof profile?.dailyRequestsCount === 'number' && profile.dailyRequestsCount > 0) {
-          params.set('requestsToday', String(profile.dailyRequestsCount));
-        }
-        if (typeof profile?.dailyTokensUsed === 'number' && profile.dailyTokensUsed > 0) {
-          params.set('tokensToday', String(profile.dailyTokensUsed));
-        }
         const res = await fetch(`/api/models?${params.toString()}`, {
           credentials: 'same-origin',
           headers,
@@ -4338,13 +4332,6 @@ export default function App() {
       );
       for (const p of pendingSnap.docs) {
         await deleteDoc(p.ref);
-      }
-
-      const auditSnap = await getDocs(
-        query(collection(db, 'users', uid, 'auditLog'), where('uid', '==', uid))
-      );
-      for (const a of auditSnap.docs) {
-        await deleteDoc(a.ref);
       }
 
       await updateDoc(doc(db, 'users', uid), {

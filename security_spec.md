@@ -2,7 +2,7 @@
 
 ## 1. Data Invariants
 
-1. **Master Gate & Relational Ownership**: Every subcollection under `/users/{userId}` (`chats`, `messages`, `pendingActions`, `auditLog`) requires that the parent `/users/{userId}` document exists (`exists(/databases/$(database)/documents/users/$(userId))`) and that `request.auth.uid == userId` with `(request.auth.token.email_verified == true || request.auth.token.firebase.sign_in_provider == 'password')`.
+1. **Master Gate & Relational Ownership**: Every subcollection under `/users/{userId}` (`chats`, `messages`, `pendingActions`, `auditLog`) requires that the parent `/users/{userId}` document exists (`exists(/databases/$(database)/documents/users/$(userId))`) and that `request.auth.uid == userId` with `request.auth.token.email_verified == true`. Profile `email` must match `request.auth.token.email`. Audit log documents cannot be updated or deleted by the client.
 2. **Complete Client Isolation for Connections Vault**: `/users/{userId}/connections/{providerId}` is strictly denied (`allow read, write: if false;`) to all client requests.
 3. **Strict Schema & Volumetric Bounds**: All string fields enforce explicit `.size()` bounds matching `firebase-blueprint.json`. Document IDs must match `^[a-zA-Z0-9_\-]+$` with length `<= 128`.
 4. **Temporal Integrity**: All `createdAt` and `updatedAt` fields must equal `request.time`.

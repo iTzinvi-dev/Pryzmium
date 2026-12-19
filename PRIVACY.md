@@ -28,7 +28,7 @@ Before creating an account, signing in, or executing any AI agent workflow in Pr
 ## 3. Cookie & Local Storage Policy
 
 1. **Strictly Necessary Session Storage Only**:
-   - We use strictly necessary authentication state (`IndexedDB` / `localStorage` for Firebase Auth and encrypted session tokens, plus `HttpOnly; SameSite=Strict` server session cookies where applicable) and theme/consent preferences (`vektor_legal_accepted_v2`, `data-theme`).
+   - We use strictly necessary authentication state (`IndexedDB` for Firebase Auth, plus `HttpOnly; SameSite=Strict` server session cookies). Server session bearers are not written to `localStorage`. Theme and consent preferences stay in local storage.
 2. **Zero Tracking or Advertising Cookies**:
    - Vektor Agent Workspace does **not** use third-party tracking cookies, cross-site pixels, behavioral profiling, or ad-network scripts.
 
@@ -39,4 +39,4 @@ Before creating an account, signing in, or executing any AI agent workflow in Pr
 1. **Instant OAuth Revocation**:
    - You can disconnect Google Workspace at any time from the **Connections** tab, which immediately revokes the OAuth token via `https://oauth2.googleapis.com/revoke` and clears in-memory credentials.
 2. **One-Click Complete Data Purge**:
-   - In the **Governance** tab, clicking **Delete My Data** permanently deletes all of your chat sessions, messages, pending confirmation cards, and audit logs from Firestore and revokes active OAuth tokens.
+   - In the **Governance** tab, clicking **Delete My Data** permanently deletes your chat sessions, messages, and pending confirmation cards from Firestore and revokes active OAuth tokens. Audit log documents are append-only and are not deleted by the client.

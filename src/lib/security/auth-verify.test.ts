@@ -86,6 +86,12 @@ test('rejects server session token when expectedUid does not match token subject
     expectedUid: 'usr_bob_02'
   });
   assert.equal(mismatchResult.valid, false);
+
+  const emailAsUid = await verifyFirebaseIdTokenHeader({
+    idTokenHeader: token,
+    expectedUid: 'alice@example.com'
+  });
+  assert.equal(emailAsUid.valid, false);
 });
 
 test('rejects expired server session token', async () => {
@@ -252,18 +258,19 @@ test('extractTrustedClientIp ignores spoofed X-Forwarded-For by default and uses
   assert.equal(behindTrustedProxyWithSpoofedPrefix, '198.51.100.77');
 });
 
-test('session cookies use SameSite=Lax and HttpOnly instead of SameSite=None', () => {
+test('session cookies use SameSite=Strict and HttpOnly instead of SameSite=None', () => {
   const sessionCookie = buildSessionCookieHeader('vkt1.test.sig', {
     maxAgeSec: 3600,
     isSecure: true
   });
   assert.match(sessionCookie, /HttpOnly/);
-  assert.match(sessionCookie, /SameSite=Lax/);
+  assert.match(sessionCookie, /SameSite=Strict/);
   assert.doesNotMatch(sessionCookie, /SameSite=None/i);
+  assert.doesNotMatch(sessionCookie, /SameSite=Lax/i);
 
   const clearCookie = buildClearSessionCookieHeader({ isSecure: true });
   assert.match(clearCookie, /Max-Age=0/);
-  assert.match(clearCookie, /SameSite=Lax/);
+  assert.match(clearCookie, /SameSite=Strict/);
   assert.doesNotMatch(clearCookie, /SameSite=None/i);
 });
 
@@ -279,6 +286,7 @@ test('Content-Security-Policy header removes unsafe-inline and unsafe-eval from 
   assert.doesNotMatch(scriptSrcDirective, /'unsafe-eval'/);
   assert.match(csp, /script-src-attr 'none'/);
   assert.match(csp, /form-action 'self'/);
+  assert.match(csp, /frame-ancestors 'none'/);
 });
 
 test('enforces CSRF Origin/Referer validation and binds server session tokens to host and User-Agent', async () => {
@@ -347,6 +355,17 @@ test('enforces CSRF Origin/Referer validation and binds server session tokens to
     }
   });
   assert.equal(wrongUserAgentReplay.valid, false);
+
+  const omittedUserAgentReplay = await verifyFirebaseIdTokenHeader({
+    idTokenHeader: boundToken,
+    expectedUid: 'usr_bound_01',
+    requestContext: {
+      method: 'POST',
+      hostHeader: 'app.pryzmium.dev',
+      originHeader: 'https://app.pryzmium.dev'
+    }
+  });
+  assert.equal(omittedUserAgentReplay.valid, false);
 
   const validSameOriginRequest = await verifyFirebaseIdTokenHeader({
     idTokenHeader: undefined,

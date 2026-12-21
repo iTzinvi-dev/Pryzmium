@@ -13,7 +13,7 @@ import {
 } from './modelRegistry.ts';
 
 const LIVE_CATALOG_TTL_MS = 10 * 60 * 1000;
-const PROVIDER_FETCH_TIMEOUT_MS = 6_500;
+const PROVIDER_FETCH_TIMEOUT_MS = 12_000;
 
 const PROVIDER_DEFAULT_DAILY_LIMIT: Record<ModelProvider, number> = {
   gemini: 12,
@@ -171,6 +171,14 @@ export function isPaidOnlyModel(
 
   // Explicit user exception: MiniMax M3.1 Flash is always allowed even if paid.
   if (isMiniMaxM31FlashException(normalizedSlug) || isMiniMaxM31FlashException(displayName)) {
+    return false;
+  }
+
+  const accessTier = String(rawItem?.access_tier || rawItem?.accessTier || '').trim().toLowerCase();
+  if (accessTier === 'paid' || accessTier === 'premium') {
+    return true;
+  }
+  if (accessTier === 'free') {
     return false;
   }
 
@@ -354,6 +362,10 @@ export function filterDiscoveredProviderModels(
         ? rawId
         : normalizedSlug;
 
+    if (providerModelName.startsWith('~') || providerModelName.includes('/~')) {
+      continue;
+    }
+
     if (!isSupportedChatModel(provider, providerModelName, item)) {
       continue;
     }
@@ -373,7 +385,7 @@ export function filterDiscoveredProviderModels(
       curated?.label ||
       (isMiniMaxException
         ? 'MiniMax M3.1 Flash'
-        : String(item.displayName || item.name || '').trim()) ||
+        : String(item.displayName || item.display_name || item.name || '').trim()) ||
       prettifyModelSlug(providerModelName);
 
     const cleanedLabel = sanitizeModelDisplayLabel(rawLabel) || prettifyModelSlug(providerModelName);

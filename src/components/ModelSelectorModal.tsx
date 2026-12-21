@@ -167,7 +167,10 @@ export function ModelSelectorModal({
   const [activePurpose, setActivePurpose] = useState<'all' | ModelPurpose>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const currentModel = models.find((m) => m.id === selectedModelId) || models[0];
+  const currentModel =
+    models.find((m) => m.id === selectedModelId) ||
+    models.find((m) => m.providerModelName === selectedModelId) ||
+    models[0];
   const activeCount = models.filter((m) => getModelOperationalStatus(m) === 'active').length;
 
   const purposeFiltered =

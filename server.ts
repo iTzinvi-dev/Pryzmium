@@ -88,6 +88,7 @@ import {
   getEndpointRateLimitSnapshot,
   getUserModelUsageSnapshot,
   PROVIDER_DAILY_LIMITS_24H,
+  PRYZM_DAILY_LIMIT_24H,
   RATE_LIMIT_CONFIG,
   SIGN_IN_LIMIT_CONFIG
 } from './src/lib/security/ratelimit.ts';
@@ -382,7 +383,7 @@ function buildModelsListForUser(uid?: string, catalogOverride?: ModelRegistryEnt
     const cleanDescription = sanitizeModelDescription(m.description);
 
     if (m.isAutoOrchestrator) {
-      const totalCap24h = RATE_LIMIT_CONFIG.maxRequestsPerDay;
+      const totalCap24h = PRYZM_DAILY_LIMIT_24H;
       const remaining24h = Math.max(0, totalCap24h - snapshot.requestsToday);
       const effectiveStatus: 'active' | 'downtime' =
         !hasAnyHealthyProvider || remaining24h <= 0 ? 'downtime' : 'active';

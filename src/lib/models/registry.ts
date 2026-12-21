@@ -63,10 +63,22 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Coding, UI design, deep reasoning, live research & Workspace tools',
-    dailyLimit24h: 53,
-    description: 'Flagship Pryzmium adaptive intelligence for coding, design, deep research, writing, and Workspace automation',
+    bestFor: 'Best-in-class coding, editorial writing, deep reasoning, live research, and Workspace tools',
+    dailyLimit24h: 22,
+    description: 'Flagship Pryzmium adaptive intelligence tuned for coding and writing',
     isAutoOrchestrator: true
+  },
+  {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    provider: 'gemini',
+    providerModelName: 'gemini-helium',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'High-volume intelligence for coding, writing, subagents, and complex everyday work',
+    dailyLimit24h: 12,
+    description: 'High-volume intelligence for coding, writing, subagents, and complex everyday work'
   },
   {
     id: 'gemini-4-hydrogen',
@@ -76,21 +88,69 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Default Gemini API model for coding, reasoning, live search & Workspace tools',
+    bestFor: 'Frontier coding, agentic workflows, and long-context generation',
     dailyLimit24h: 12,
-    description: 'Default Gemini API model for coding, reasoning, live search & Workspace tools'
+    description: 'Frontier coding, agentic workflows, and long-context generation'
+  },
+  {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    provider: 'gemini',
+    providerModelName: 'gemini-3.8-flash',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Long-horizon software engineering, agents, and complex writing',
+    dailyLimit24h: 12,
+    description: 'Long-horizon software engineering, agents, and complex writing'
+  },
+  {
+    id: 'gemini-3.6-flash',
+    label: 'Gemini 3.6 Flash',
+    provider: 'gemini',
+    providerModelName: 'gemini-3.6-flash',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Balanced speed and multimodal analysis for everyday agent tasks',
+    dailyLimit24h: 12,
+    description: 'Balanced speed and multimodal analysis for everyday agent tasks'
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
+    provider: 'gemini',
+    providerModelName: 'gemini-3.5-flash-lite',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Fast high-volume chat, translation, and lightweight tool use',
+    dailyLimit24h: 12,
+    description: 'Fast high-volume chat, translation, and lightweight tool use'
   },
   {
     id: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash Lite',
+    label: 'Gemini 3.1 Flash-Lite',
     provider: 'gemini',
     providerModelName: 'gemini-3.1-flash-lite',
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Ultra-low latency Gemini API model for instant chat & rapid tool execution',
+    bestFor: 'Ultra-low latency Gemini chat and rapid tool execution',
     dailyLimit24h: 12,
-    description: 'Ultra-low latency Gemini API model for instant chat & rapid tool execution'
+    description: 'Ultra-low latency Gemini chat and rapid tool execution'
+  },
+  {
+    id: 'gemini-3-flash-preview',
+    label: 'Gemini 3 Flash',
+    provider: 'gemini',
+    providerModelName: 'gemini-3-flash-preview',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Fast Gemini 3 chat, drafting, and multimodal analysis',
+    dailyLimit24h: 12,
+    description: 'Fast Gemini 3 chat, drafting, and multimodal analysis'
   },
   {
     id: 'gemini-flash-latest',
@@ -100,9 +160,33 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'free',
     contextWindow: '1M',
-    bestFor: 'Latest Gemini Flash alias for multimodal analysis & long-context tasks',
+    bestFor: 'Latest Gemini Flash alias for multimodal and long-context tasks',
     dailyLimit24h: 12,
-    description: 'Latest Gemini Flash alias for multimodal analysis & long-context tasks'
+    description: 'Latest Gemini Flash alias for multimodal and long-context tasks'
+  },
+  {
+    id: 'gemma-4-31b-it',
+    label: 'Gemma 4 31B',
+    provider: 'gemini',
+    providerModelName: 'gemma-4-31b-it',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '256K',
+    bestFor: 'Open Gemma 4 coding, reasoning, and structured writing',
+    dailyLimit24h: 12,
+    description: 'Open Gemma 4 coding, reasoning, and structured writing'
+  },
+  {
+    id: 'gemma-4-26b-a4b-it',
+    label: 'Gemma 4 26B A4B',
+    provider: 'gemini',
+    providerModelName: 'gemma-4-26b-a4b-it',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '256K',
+    bestFor: 'Efficient Gemma 4 MoE coding, UI work, and analysis',
+    dailyLimit24h: 12,
+    description: 'Efficient Gemma 4 MoE coding, UI work, and analysis'
   },
   {
     id: 'openrouter/free',
@@ -111,82 +195,70 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     providerModelName: 'openrouter/free',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Dynamic routing across top available foundation models',
+    contextWindow: '200K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
     dailyLimit24h: 25,
-    description: 'Dynamic routing across top available foundation models'
-  },
-  {
-    id: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
-    label: 'Nemotron 3 Ultra 550B',
-    provider: 'openrouter',
-    providerModelName: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Flagship 550B MoE reasoning, math & complex problem solving',
-    dailyLimit24h: 25,
-    description: 'Flagship 550B MoE reasoning, math & complex problem solving'
-  },
-  {
-    id: 'openrouter/google/gemma-4-31b-it:free',
-    label: 'Google Gemma 4 31B',
-    provider: 'openrouter',
-    providerModelName: 'google/gemma-4-31b-it:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: '2026 Frontier code synthesis, full-stack architecture & deep reasoning',
-    dailyLimit24h: 25,
-    description: '2026 Frontier code synthesis, full-stack architecture & deep reasoning'
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
   },
   {
     id: 'openrouter/google/gemma-4-26b-a4b-it:free',
-    label: 'Google Gemma 4 26B MoE',
+    label: 'Gemma 4 26B A4B',
     provider: 'openrouter',
     providerModelName: 'google/gemma-4-26b-a4b-it:free',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'High-throughput 2026 MoE coding, UI design & structured analysis',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
     dailyLimit24h: 25,
-    description: 'High-throughput 2026 MoE coding, UI design & structured analysis'
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'openrouter/google/gemma-4-31b-it:free',
+    label: 'Gemma 4 31B',
+    provider: 'openrouter',
+    providerModelName: 'google/gemma-4-31b-it:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 25,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'openrouter/liquid/lfm-3-1.7b:free',
+    label: 'LFM3-1.7B',
+    provider: 'openrouter',
+    providerModelName: 'liquid/lfm-3-1.7b:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 25,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
   },
   {
     id: 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-    label: 'Nemotron 3 Nano Omni Reasoning',
+    label: 'Nemotron 3 Nano Omni',
     provider: 'openrouter',
     providerModelName: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '128K',
-    bestFor: '2026 Chain-of-thought reasoning, algorithmic logic & coding verification',
+    contextWindow: '256K',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
     dailyLimit24h: 25,
-    description: '2026 Chain-of-thought reasoning, algorithmic logic & coding verification'
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
   },
   {
-    id: 'openrouter/cohere/north-mini-code:free',
-    label: 'Cohere North Mini Code',
+    id: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+    label: 'Nemotron 3 Ultra',
     provider: 'openrouter',
-    providerModelName: 'cohere/north-mini-code:free',
+    providerModelName: 'nvidia/nemotron-3-ultra-550b-a55b:free',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Fast software engineering, code generation & tool execution',
+    contextWindow: '1M',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
     dailyLimit24h: 25,
-    description: 'Fast software engineering, code generation & tool execution'
-  },
-  {
-    id: 'openrouter/nvidia/nemotron-3.5-super-vl:free',
-    label: 'Nemotron 3.5 Super VL',
-    provider: 'openrouter',
-    providerModelName: 'nvidia/nemotron-3.5-super-vl:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'High-speed multimodal vision-language & analytical tasks',
-    dailyLimit24h: 25,
-    description: 'High-speed multimodal vision-language & analytical tasks'
+    description: 'Deep reasoning, synthesis, and complex problem solving'
   },
   {
     id: 'openrouter/nvidia/nemotron-3.5-lightning:free',
@@ -195,70 +267,82 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     providerModelName: 'nvidia/nemotron-3.5-lightning:free',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Low-latency reasoning, summarization & interactive chat',
+    contextWindow: '1M',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
     dailyLimit24h: 25,
-    description: 'Low-latency reasoning, summarization & interactive chat'
+    description: 'Low-latency chat, summarization, and rapid tool execution'
   },
   {
-    id: 'openrouter/meta-llama/llama-3.1-405b-instruct:free',
-    label: 'Llama 3.1 405B',
-    provider: 'openrouter',
-    providerModelName: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Complex logic, advanced mathematics & deep research synthesis',
-    dailyLimit24h: 25,
-    description: 'Complex logic, advanced mathematics & deep research synthesis'
-  },
-  {
-    id: 'openrouter/qwen/qwen-2.5-coder-32b-instruct:free',
-    label: 'Qwen 2.5 Coder 32B',
-    provider: 'openrouter',
-    providerModelName: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Frontier software engineering, debugging & system architecture',
-    dailyLimit24h: 25,
-    description: 'Frontier software engineering, debugging & system architecture'
-  },
-  {
-    id: 'openrouter/meta-llama/llama-3.3-70b-instruct:free',
-    label: 'Llama 3.3 70B (Routed to Gemma 4 31B)',
-    provider: 'openrouter',
-    providerModelName: 'google/gemma-4-31b-it:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'General-purpose conversation, analysis & professional content writing',
-    dailyLimit24h: 25,
-    description: 'General-purpose conversation, analysis & professional content writing'
-  },
-  {
-    id: 'openrouter/mistralai/mistral-7b-instruct:free',
-    label: 'Liquid LFM 3 1.7B',
-    provider: 'openrouter',
-    providerModelName: 'liquid/lfm-3-1.7b:free',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '32K',
-    bestFor: 'Lightweight, low-latency Q&A & concise drafting',
-    dailyLimit24h: 25,
-    description: 'Lightweight, low-latency Q&A & concise drafting'
-  },
-  {
-    id: 'openrouter/meta-llama/llama-3.2-11b-vision-instruct:free',
-    label: 'Llama 3.2 11B Vision',
+    id: 'openrouter/nvidia/nemotron-3.5-super-vl:free',
+    label: 'Nemotron 3.5 Super VL',
     provider: 'openrouter',
     providerModelName: 'nvidia/nemotron-3.5-super-vl:free',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Visual data extraction, diagram & image comprehension',
+    contextWindow: '1M',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
     dailyLimit24h: 25,
-    description: 'Visual data extraction, diagram & image comprehension'
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
+  },
+  {
+    id: 'openrouter/prime-intellect/intellect-4:free',
+    label: 'INTELLECT-4',
+    provider: 'openrouter',
+    providerModelName: 'prime-intellect/intellect-4:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1.0M',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 25,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'openrouter/recursive/flint-v1.1:free',
+    label: 'Flint 1.1',
+    provider: 'openrouter',
+    providerModelName: 'recursive/flint-v1.1:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 25,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'openrouter/scaledown/toolcall-fast:free',
+    label: 'Toolcall Fast',
+    provider: 'openrouter',
+    providerModelName: 'scaledown/toolcall-fast:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '100K',
+    bestFor: 'Software engineering, code generation, debugging, and tool execution',
+    dailyLimit24h: 25,
+    description: 'Software engineering, code generation, debugging, and tool execution'
+  },
+  {
+    id: 'openrouter/scaledown/toolcall:free',
+    label: 'Toolcall',
+    provider: 'openrouter',
+    providerModelName: 'scaledown/toolcall:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Software engineering, code generation, debugging, and tool execution',
+    dailyLimit24h: 25,
+    description: 'Software engineering, code generation, debugging, and tool execution'
+  },
+  {
+    id: 'openrouter/z-ai/glm-5.3:free',
+    label: 'GLM 5.3',
+    provider: 'openrouter',
+    providerModelName: 'z-ai/glm-5.3:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1.0M',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 25,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
   },
   {
     id: 'groq/openai/gpt-oss-120b',
@@ -268,9 +352,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: 'Flagship 120B reasoning, coding & high-speed tool execution',
+    bestFor: 'Flagship 120B reasoning, coding, and high-speed tool execution',
     dailyLimit24h: 10,
-    description: 'Flagship 120B reasoning, coding & high-speed tool execution'
+    description: 'Flagship 120B reasoning, coding, and high-speed tool execution'
   },
   {
     id: 'groq/qwen/qwen3.8-27b',
@@ -280,9 +364,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: 'Ultra-fast Qwen 3.8 coding, reasoning & multilingual tasks',
+    bestFor: 'Ultra-fast Qwen 3.8 coding, reasoning, and multilingual writing',
     dailyLimit24h: 10,
-    description: 'Ultra-fast Qwen 3.8 coding, reasoning & multilingual tasks'
+    description: 'Ultra-fast Qwen 3.8 coding, reasoning, and multilingual writing'
   },
   {
     id: 'groq/openai/gpt-oss-20b',
@@ -292,105 +376,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: 'Instant low-latency responses & rapid agent routing',
+    bestFor: 'Instant low-latency responses and rapid agent routing',
     dailyLimit24h: 10,
-    description: 'Instant low-latency responses & rapid agent routing'
-  },
-  {
-    id: 'groq/deepseek-r1-distill-llama-70b',
-    label: 'DeepSeek R1 Distill Llama 70B',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-120b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Deep chain-of-thought reasoning & step-by-step analytical logic',
-    dailyLimit24h: 10,
-    description: 'Deep chain-of-thought reasoning & step-by-step analytical logic'
-  },
-  {
-    id: 'groq/deepseek-r1-distill-qwen-32b',
-    label: 'DeepSeek R1 Distill Qwen 32B',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-120b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Frontier algorithmic coding, system architecture & mathematical deduction',
-    dailyLimit24h: 10,
-    description: 'Frontier algorithmic coding, system architecture & mathematical deduction'
-  },
-  {
-    id: 'groq/qwen-2.5-coder-32b',
-    label: 'Qwen 2.5 Coder 32B',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-120b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Frontier code generation, full-stack refactoring & deep syntax analysis',
-    dailyLimit24h: 10,
-    description: 'Frontier code generation, full-stack refactoring & deep syntax analysis'
-  },
-  {
-    id: 'groq/qwen-2.5-32b',
-    label: 'Qwen 2.5 32B',
-    provider: 'groq',
-    providerModelName: 'qwen/qwen3.8-27b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Multilingual dialogue, structured drafting & text generation',
-    dailyLimit24h: 10,
-    description: 'Multilingual dialogue, structured drafting & text generation'
-  },
-  {
-    id: 'groq/gemma2-9b-it',
-    label: 'Gemma 2 9B',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-20b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '8K',
-    bestFor: 'Compact, high-efficiency text processing & summarization',
-    dailyLimit24h: 10,
-    description: 'Compact, high-efficiency text processing & summarization'
-  },
-  {
-    id: 'groq/llama-3.2-11b-vision-preview',
-    label: 'Llama 3.2 11B Vision',
-    provider: 'groq',
-    providerModelName: 'qwen/qwen3.8-27b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Fast image-to-text extraction & visual captioning',
-    dailyLimit24h: 10,
-    description: 'Fast image-to-text extraction & visual captioning'
-  },
-  {
-    id: 'groq/llama-3.2-90b-vision-preview',
-    label: 'Llama 3.2 90B Vision',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-120b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'High-resolution visual reasoning, chart & document analysis',
-    dailyLimit24h: 10,
-    description: 'High-resolution visual reasoning, chart & document analysis'
-  },
-  {
-    id: 'groq/whisper-large-v3-turbo',
-    label: 'Whisper Large V3 Turbo',
-    provider: 'groq',
-    providerModelName: 'openai/gpt-oss-20b',
-    supportsTools: false,
-    costTier: 'free',
-    contextWindow: 'Audio',
-    bestFor: 'High-accuracy speech-to-text transcription',
-    dailyLimit24h: 10,
-    description: 'High-accuracy speech-to-text transcription'
+    description: 'Instant low-latency responses and rapid agent routing'
   },
   {
     id: 'xkiro/minimax/minimax-m3.1-flash',
@@ -400,333 +388,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'low',
     contextWindow: '1M',
-    bestFor: 'High-speed 1M context comprehension & rapid executive summarization',
+    bestFor: 'High-speed 1M context comprehension and rapid executive summarization',
     dailyLimit24h: 6,
-    description: 'High-speed 1M context comprehension & rapid executive summarization'
-  },
-  {
-    id: 'xkiro/mistralai/mistral-large-2512',
-    label: 'Mistral Large 3',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/mistral-large-2512',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Flagship orchestrator, multi-step planning & precision tool calling',
-    dailyLimit24h: 6,
-    description: 'Flagship orchestrator, multi-step planning & precision tool calling'
-  },
-  {
-    id: 'xkiro/mistralai/mistral-medium-3.5',
-    label: 'Mistral Medium 3.5',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/mistral-medium-3.5',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Balanced analytical reasoning, synthesis & workflow automation',
-    dailyLimit24h: 6,
-    description: 'Balanced analytical reasoning, synthesis & workflow automation'
-  },
-  {
-    id: 'xkiro/mistralai/mistral-small-2603',
-    label: 'Mistral Small 4',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/mistral-small-2603',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Low-latency agentic tasks & structured document drafting',
-    dailyLimit24h: 6,
-    description: 'Low-latency agentic tasks & structured document drafting'
-  },
-  {
-    id: 'xkiro/mistralai/codestral-2508',
-    label: 'Codestral',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/codestral-2508',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Code generation, automated refactoring & defect resolution',
-    dailyLimit24h: 6,
-    description: 'Code generation, automated refactoring & defect resolution'
-  },
-  {
-    id: 'xkiro/mistralai/devstral-medium',
-    label: 'Devstral 2',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/devstral-medium',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Autonomous software engineering & multi-file code architecture',
-    dailyLimit24h: 6,
-    description: 'Autonomous software engineering & multi-file code architecture'
-  },
-  {
-    id: 'xkiro/mistralai/ministral-14b',
-    label: 'Ministral 3 14B',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/ministral-14b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Fast sub-agent execution & strict instruction following',
-    dailyLimit24h: 6,
-    description: 'Fast sub-agent execution & strict instruction following'
-  },
-  {
-    id: 'xkiro/mistralai/ministral-8b',
-    label: 'Ministral 3 8B',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/ministral-8b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'High-speed request routing & intent classification',
-    dailyLimit24h: 6,
-    description: 'High-speed request routing & intent classification'
-  },
-  {
-    id: 'xkiro/mistralai/ministral-3b',
-    label: 'Ministral 3 3B',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/ministral-3b',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Ultra-lightweight classification & instant edge routing',
-    dailyLimit24h: 6,
-    description: 'Ultra-lightweight classification & instant edge routing'
-  },
-  {
-    id: 'xkiro/mistralai/mistral-large-4-0',
-    label: 'Mistral Large 4',
-    provider: 'xkiro',
-    providerModelName: 'mistralai/mistral-large-4-0',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: '2026 Frontier systems architecture, deep research & executive synthesis',
-    dailyLimit24h: 6,
-    description: '2026 Frontier systems architecture, deep research & executive synthesis'
-  },
-  {
-    id: 'xkiro/deepseek/deepseek-v4-pro-0813',
-    label: 'DeepSeek V4 Pro 0813',
-    provider: 'xkiro',
-    providerModelName: 'deepseek/deepseek-v4-pro-0813',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Frontier software engineering, formal reasoning & multi-file debugging',
-    dailyLimit24h: 6,
-    description: 'Frontier software engineering, formal reasoning & multi-file debugging'
-  },
-  {
-    id: 'xkiro/deepseek/deepseek-v4.1-flash',
-    label: 'DeepSeek V4.1 Flash',
-    provider: 'xkiro',
-    providerModelName: 'deepseek/deepseek-v4.1-flash',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Ultra-fast research synthesis, coding & structured tool calling',
-    dailyLimit24h: 6,
-    description: 'Ultra-fast research synthesis, coding & structured tool calling'
-  },
-  {
-    id: 'xkiro/deepseek/deepseek-v4-flash-0731',
-    label: 'DeepSeek V4 Flash 0731',
-    provider: 'xkiro',
-    providerModelName: 'deepseek/deepseek-v4-flash-0731',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Low-latency reasoning, algorithmic validation & technical drafting',
-    dailyLimit24h: 6,
-    description: 'Low-latency reasoning, algorithmic validation & technical drafting'
-  },
-  {
-    id: 'xkiro/nvidia/nemotron-3-ultra',
-    label: 'Nemotron 3 Ultra',
-    provider: 'xkiro',
-    providerModelName: 'nvidia/nemotron-3-ultra',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Flagship deep reasoning, security auditing & complex problem solving',
-    dailyLimit24h: 6,
-    description: 'Flagship deep reasoning, security auditing & complex problem solving'
-  },
-  {
-    id: 'xkiro/nvidia/nemotron-3-nano-omni',
-    label: 'Nemotron 3 Nano Omni',
-    provider: 'xkiro',
-    providerModelName: 'nvidia/nemotron-3-nano-omni',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Fast reasoning & multimodal context compression',
-    dailyLimit24h: 6,
-    description: 'Fast reasoning & multimodal context compression'
-  },
-  {
-    id: 'xkiro/nvidia/nemotron-3.5-super-vl',
-    label: 'Nemotron 3.5 Super VL',
-    provider: 'xkiro',
-    providerModelName: 'nvidia/nemotron-3.5-super-vl',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'UI/UX design synthesis, visual reasoning & multimodal layout review',
-    dailyLimit24h: 6,
-    description: 'UI/UX design synthesis, visual reasoning & multimodal layout review'
-  },
-  {
-    id: 'xkiro/google/gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash',
-    provider: 'xkiro',
-    providerModelName: 'google/gemini-3.8-flash',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '1M',
-    bestFor: 'High-speed 1M context RAG & cross-document synthesis',
-    dailyLimit24h: 6,
-    description: 'High-speed 1M context RAG & cross-document synthesis'
-  },
-  {
-    id: 'xkiro/sensenova/sensenova-6.8-flash-lite',
-    label: 'SenseNova 6.8 Flash-Lite',
-    provider: 'xkiro',
-    providerModelName: 'sensenova/sensenova-6.8-flash-lite',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Ultra-fast short-form tasks & intent classification',
-    dailyLimit24h: 6,
-    description: 'Ultra-fast short-form tasks & intent classification'
-  },
-  {
-    id: 'xkiro/cohere/command-a-plus',
-    label: 'Command A+',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-a-plus',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Enterprise-grade RAG, grounded citations & document search',
-    dailyLimit24h: 6,
-    description: 'Enterprise-grade RAG, grounded citations & document search'
-  },
-  {
-    id: 'xkiro/cohere/north-mini-code',
-    label: 'North Mini Code',
-    provider: 'xkiro',
-    providerModelName: 'cohere/north-mini-code',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Lightweight code completion & automation utility scripts',
-    dailyLimit24h: 6,
-    description: 'Lightweight code completion & automation utility scripts'
-  },
-  {
-    id: 'xkiro/cohere/command-a-reasoning',
-    label: 'Command A Reasoning',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-a-reasoning',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Step-by-step deliberation, self-reflection & critic verification',
-    dailyLimit24h: 6,
-    description: 'Step-by-step deliberation, self-reflection & critic verification'
-  },
-  {
-    id: 'xkiro/cohere/command-a-vision',
-    label: 'Command A Vision',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-a-vision',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Chart interpretation, scanned document OCR & visual extraction',
-    dailyLimit24h: 6,
-    description: 'Chart interpretation, scanned document OCR & visual extraction'
-  },
-  {
-    id: 'xkiro/cohere/command-a',
-    label: 'Command A',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-a',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '256K',
-    bestFor: 'Enterprise dialogue, multi-tool orchestration & business communications',
-    dailyLimit24h: 6,
-    description: 'Enterprise dialogue, multi-tool orchestration & business communications'
-  },
-  {
-    id: 'xkiro/cohere/command-a-translate',
-    label: 'Command A Translate',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-a-translate',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'High-precision multilingual translation & domain localization',
-    dailyLimit24h: 6,
-    description: 'High-precision multilingual translation & domain localization'
-  },
-  {
-    id: 'xkiro/cohere/north-small-translate',
-    label: 'North Small Translate',
-    provider: 'xkiro',
-    providerModelName: 'cohere/north-small-translate',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '64K',
-    bestFor: 'Rapid language translation & cross-lingual communication',
-    dailyLimit24h: 6,
-    description: 'Rapid language translation & cross-lingual communication'
-  },
-  {
-    id: 'xkiro/cohere/command-r-plus-08-2024',
-    label: 'Command R+ (08-2024)',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-r-plus-08-2024',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Multi-step tool execution & complex RAG pipelines',
-    dailyLimit24h: 6,
-    description: 'Multi-step tool execution & complex RAG pipelines'
-  },
-  {
-    id: 'xkiro/cohere/command-r-08-2024',
-    label: 'Command R (08-2024)',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-r-08-2024',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Scalable information retrieval & grounded document Q&A',
-    dailyLimit24h: 6,
-    description: 'Scalable information retrieval & grounded document Q&A'
-  },
-  {
-    id: 'xkiro/cohere/command-r7b-12-2024',
-    label: 'Command R7B (12-2024)',
-    provider: 'xkiro',
-    providerModelName: 'cohere/command-r7b-12-2024',
-    supportsTools: true,
-    costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Fast 7B agent routing & low-latency tool invocation',
-    dailyLimit24h: 6,
-    description: 'Fast 7B agent routing & low-latency tool invocation'
+    description: 'High-speed 1M context comprehension and rapid executive summarization'
   },
   {
     id: 'xkiro/cohere/aya-expanse-32b',
@@ -736,9 +400,9 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     supportsTools: true,
     costTier: 'free',
     contextWindow: '128K',
-    bestFor: 'Multilingual research, cross-cultural synthesis & writing',
+    bestFor: 'Multilingual writing, translation, and cross-cultural synthesis',
     dailyLimit24h: 6,
-    description: 'Multilingual research, cross-cultural synthesis & writing'
+    description: 'Multilingual writing, translation, and cross-cultural synthesis'
   },
   {
     id: 'xkiro/cohere/aya-vision-32b',
@@ -747,22 +411,130 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     providerModelName: 'cohere/aya-vision-32b',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '128K',
-    bestFor: 'Multilingual image comprehension & visual document analysis',
+    contextWindow: '16K',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
     dailyLimit24h: 6,
-    description: 'Multilingual image comprehension & visual document analysis'
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
   },
   {
-    id: 'xkiro/cohere/tiny-aya-global',
-    label: 'Tiny Aya Global',
+    id: 'xkiro/cohere/command-a',
+    label: 'Command A',
     provider: 'xkiro',
-    providerModelName: 'cohere/tiny-aya-global',
+    providerModelName: 'cohere/command-a',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '64K',
-    bestFor: 'Lightweight global language processing & quick responses',
+    contextWindow: '288K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
     dailyLimit24h: 6,
-    description: 'Lightweight global language processing & quick responses'
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/cohere/command-a-plus',
+    label: 'Command A+',
+    provider: 'xkiro',
+    providerModelName: 'cohere/command-a-plus',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '436K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/cohere/command-a-reasoning',
+    label: 'Command A Reasoning',
+    provider: 'xkiro',
+    providerModelName: 'cohere/command-a-reasoning',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '289K',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/cohere/command-a-translate',
+    label: 'Command A Translate',
+    provider: 'xkiro',
+    providerModelName: 'cohere/command-a-translate',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '9K',
+    bestFor: 'Multilingual writing, translation, and cross-cultural synthesis',
+    dailyLimit24h: 6,
+    description: 'Multilingual writing, translation, and cross-cultural synthesis'
+  },
+  {
+    id: 'xkiro/cohere/command-a-vision',
+    label: 'Command A Vision',
+    provider: 'xkiro',
+    providerModelName: 'cohere/command-a-vision',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '128K',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
+    dailyLimit24h: 6,
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
+  },
+  {
+    id: 'xkiro/cohere/command-r-08-2024',
+    label: 'Command R (08-2024)',
+    provider: 'xkiro',
+    providerModelName: 'cohere/command-r-08-2024',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '128K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/cohere/command-r-plus-08-2024',
+    label: 'Command R+ (08-2024)',
+    provider: 'xkiro',
+    providerModelName: 'cohere/command-r-plus-08-2024',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '128K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/cohere/command-r7b-12-2024',
+    label: 'Command R7B (12-2024)',
+    provider: 'xkiro',
+    providerModelName: 'cohere/command-r7b-12-2024',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '132K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/cohere/north-mini-code',
+    label: 'North Mini Code',
+    provider: 'xkiro',
+    providerModelName: 'cohere/north-mini-code',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '256K',
+    bestFor: 'Software engineering, code generation, debugging, and tool execution',
+    dailyLimit24h: 6,
+    description: 'Software engineering, code generation, debugging, and tool execution'
+  },
+  {
+    id: 'xkiro/cohere/north-small-translate',
+    label: 'North Small Translate',
+    provider: 'xkiro',
+    providerModelName: 'cohere/north-small-translate',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '33K',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
+    dailyLimit24h: 6,
+    description: 'Low-latency chat, summarization, and rapid tool execution'
   },
   {
     id: 'xkiro/cohere/tiny-aya-earth',
@@ -771,11 +543,371 @@ export const MODEL_ALLOWLIST: ModelRegistryEntry[] = [
     providerModelName: 'cohere/tiny-aya-earth',
     supportsTools: true,
     costTier: 'free',
-    contextWindow: '64K',
-    bestFor: 'Rapid regional & multilingual question answering',
+    contextWindow: '8K',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
     dailyLimit24h: 6,
-    description: 'Rapid regional & multilingual question answering'
-  }
+    description: 'Low-latency chat, summarization, and rapid tool execution'
+  },
+  {
+    id: 'xkiro/cohere/tiny-aya-fire',
+    label: 'Tiny Aya Fire',
+    provider: 'xkiro',
+    providerModelName: 'cohere/tiny-aya-fire',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '8K',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
+    dailyLimit24h: 6,
+    description: 'Low-latency chat, summarization, and rapid tool execution'
+  },
+  {
+    id: 'xkiro/cohere/tiny-aya-global',
+    label: 'Tiny Aya Global',
+    provider: 'xkiro',
+    providerModelName: 'cohere/tiny-aya-global',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '8K',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
+    dailyLimit24h: 6,
+    description: 'Low-latency chat, summarization, and rapid tool execution'
+  },
+  {
+    id: 'xkiro/cohere/tiny-aya-water',
+    label: 'Tiny Aya Water',
+    provider: 'xkiro',
+    providerModelName: 'cohere/tiny-aya-water',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '8K',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
+    dailyLimit24h: 6,
+    description: 'Low-latency chat, summarization, and rapid tool execution'
+  },
+  {
+    id: 'xkiro/meta/muse-ember-1.1:free',
+    label: 'Muse Ember 1.1',
+    provider: 'xkiro',
+    providerModelName: 'meta/muse-ember-1.1:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1.0M',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/qwen/qwen-plus-2025-07-28:free',
+    label: 'Qwen Plus 0728',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen-plus-2025-07-28:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '131K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/qwen/qwen3-coder-plus:free',
+    label: 'Qwen3 Coder Plus',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3-coder-plus:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1.0M',
+    bestFor: 'Software engineering, code generation, debugging, and tool execution',
+    dailyLimit24h: 6,
+    description: 'Software engineering, code generation, debugging, and tool execution'
+  },
+  {
+    id: 'xkiro/qwen/qwen3-max:free',
+    label: 'Qwen3 Max',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3-max:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/qwen/qwen3-omni-flash:free',
+    label: 'Qwen3 Omni Flash',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3-omni-flash:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
+    dailyLimit24h: 6,
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
+  },
+  {
+    id: 'xkiro/qwen/qwen3-vl-plus:free',
+    label: 'Qwen3 VL Plus',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3-vl-plus:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
+    dailyLimit24h: 6,
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.5-397b-a17b:free',
+    label: 'Qwen3.5 397B A17B',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.5-397b-a17b:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.5-flash:free',
+    label: 'Qwen3.5 Flash',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.5-flash:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
+    dailyLimit24h: 6,
+    description: 'Low-latency chat, summarization, and rapid tool execution'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.5-omni-flash:free',
+    label: 'Qwen3.5 Omni Flash',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.5-omni-flash:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
+    dailyLimit24h: 6,
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.5-omni-plus:free',
+    label: 'Qwen3.5 Omni Plus',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.5-omni-plus:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
+    dailyLimit24h: 6,
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.5-plus:free',
+    label: 'Qwen3.5 Plus',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.5-plus:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.6-27b:free',
+    label: 'Qwen3.6 27B',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.6-27b:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.6-35b-a3b:free',
+    label: 'Qwen3.6 35B A3B',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.6-35b-a3b:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.6-max-preview:free',
+    label: 'Qwen3.6 Max Preview',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.6-max-preview:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.6-plus:free',
+    label: 'Qwen3.6 Plus',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.6-plus:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.7-flash:free',
+    label: 'Qwen3.7 Flash',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.7-flash:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
+    dailyLimit24h: 6,
+    description: 'Low-latency chat, summarization, and rapid tool execution'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.7-max:free',
+    label: 'Qwen3.7 Max',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.7-max:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.7-plus:free',
+    label: 'Qwen3.7 Plus',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.7-plus:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.8-max-preview:free',
+    label: 'Qwen3.8 Max Preview',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.8-max-preview:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.8-max:free',
+    label: 'Qwen3.8 Max',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.8-max:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/qwen/qwen3.8-omni-flash:free',
+    label: 'Qwen3.8 Omni Flash',
+    provider: 'xkiro',
+    providerModelName: 'qwen/qwen3.8-omni-flash:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1M',
+    bestFor: 'Multimodal visual reasoning, document analysis, and grounded answers',
+    dailyLimit24h: 6,
+    description: 'Multimodal visual reasoning, document analysis, and grounded answers'
+  },
+  {
+    id: 'xkiro/recursive/flint-v1.1:free',
+    label: 'Flint 1.1',
+    provider: 'xkiro',
+    providerModelName: 'recursive/flint-v1.1:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/reflection/beam-contributor:free',
+    label: 'Beam 1.0 Contributor',
+    provider: 'xkiro',
+    providerModelName: 'reflection/beam-contributor:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '1.0M',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
+  {
+    id: 'xkiro/sensenova/sensenova-6.8-flash-lite',
+    label: 'SenseNova 6.8 Flash-Lite',
+    provider: 'xkiro',
+    providerModelName: 'sensenova/sensenova-6.8-flash-lite',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'Low-latency chat, summarization, and rapid tool execution',
+    dailyLimit24h: 6,
+    description: 'Low-latency chat, summarization, and rapid tool execution'
+  },
+  {
+    id: 'xkiro/stealth/glyph-cluster:free',
+    label: 'Glyph Cluster',
+    provider: 'xkiro',
+    providerModelName: 'stealth/glyph-cluster:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '256K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/stealth/iceman:free',
+    label: 'Iceman Contributor',
+    provider: 'xkiro',
+    providerModelName: 'stealth/iceman:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '262K',
+    bestFor: 'General-purpose reasoning, drafting, and workspace tasks',
+    dailyLimit24h: 6,
+    description: 'General-purpose reasoning, drafting, and workspace tasks'
+  },
+  {
+    id: 'xkiro/subquadratic/subq-savant-1.4:free',
+    label: 'SubQ Savant 1.4',
+    provider: 'xkiro',
+    providerModelName: 'subquadratic/subq-savant-1.4:free',
+    supportsTools: true,
+    costTier: 'free',
+    contextWindow: '4.2M',
+    bestFor: 'Deep reasoning, synthesis, and complex problem solving',
+    dailyLimit24h: 6,
+    description: 'Deep reasoning, synthesis, and complex problem solving'
+  },
 ];
 
 const LEGACY_PROVIDER_MODEL_ALIASES: Record<string, string> = {
@@ -831,24 +963,42 @@ export function getAllowlistedModel(modelId: string): ModelRegistryEntry {
   }
 
   const exactMatch =
-    MODEL_ALLOWLIST.find((m) => m.id === normalizedId) ||
-    MODEL_ALLOWLIST.find((m) => !m.isAutoOrchestrator && m.providerModelName === normalizedId);
+    MODEL_ALLOWLIST.find((m) => m.id.toLowerCase() === normalizedLower) ||
+    MODEL_ALLOWLIST.find(
+      (m) => !m.isAutoOrchestrator && m.providerModelName.toLowerCase() === normalizedLower
+    );
   if (exactMatch) {
     return exactMatch;
   }
 
-  if (normalizedId === 'gemini-3.8-flash' || normalizedId === 'gemini/gemini-3.8-flash') {
-    return MODEL_ALLOWLIST[1];
-  }
-
-  if (normalizedId.startsWith('gemini/')) {
-    const strippedGemini = normalizedId.slice('gemini/'.length);
+  const geminiCandidate = normalizedLower.startsWith('gemini/')
+    ? normalizedId.slice('gemini/'.length)
+    : normalizedId;
+  const geminiCandidateLower = geminiCandidate.toLowerCase();
+  if (/^(gemini-|gemma-)/i.test(geminiCandidateLower)) {
     const geminiMatch = MODEL_ALLOWLIST.find(
-      (m) => m.provider === 'gemini' && (m.id === strippedGemini || m.providerModelName === strippedGemini)
+      (m) =>
+        m.provider === 'gemini' &&
+        !m.isAutoOrchestrator &&
+        (m.id.toLowerCase() === geminiCandidateLower ||
+          m.providerModelName.toLowerCase() === geminiCandidateLower)
     );
     if (geminiMatch) {
       return geminiMatch;
     }
+    const resolvedGemini = resolveGeminiApiModelName(geminiCandidate);
+    return {
+      id: resolvedGemini,
+      label: resolvedGemini,
+      provider: 'gemini',
+      providerModelName: resolvedGemini,
+      supportsTools: true,
+      costTier: 'free',
+      contextWindow: '1M',
+      bestFor: 'Gemini API chat, coding, writing, and tool execution',
+      dailyLimit24h: 12,
+      description: 'Gemini API chat, coding, writing, and tool execution'
+    };
   }
 
   if (normalizedId.startsWith('xkiro/')) {
@@ -1004,7 +1154,17 @@ export function isCodingModelEntry(entry: ModelRegistryEntry): boolean {
     composite.includes('gemma-4-31b') ||
     composite.includes('gemma-4-26b') ||
     composite.includes('mistral-large-4-0') ||
-    composite.includes('mistral-large')
+    composite.includes('mistral-large') ||
+    composite.includes('glm-') ||
+    composite.includes('qwen3') ||
+    composite.includes('helium') ||
+    composite.includes('hydrogen') ||
+    composite.includes('gemma-4') ||
+    composite.includes('intellect-4') ||
+    composite.includes('flint') ||
+    composite.includes('toolcall') ||
+    composite.includes('savant') ||
+    composite.includes('gpt-oss')
   );
 }
 
@@ -1420,12 +1580,16 @@ async function callSingleGeminiModelWithTimeout(params: {
       ? [{ functionDeclarations: params.functionDeclarations }]
       : undefined;
 
-  const isGemini4Series = apiModelName.startsWith('gemini-4-');
+  const supportsGeminiThinking =
+    apiModelName.startsWith('gemini-4-') ||
+    apiModelName === 'gemini-helium' ||
+    apiModelName === 'gemini-3.8-flash' ||
+    apiModelName === 'gemini-3.6-flash';
   const thinkingConfig =
-    isGemini4Series && params.thinkingLevel
+    supportsGeminiThinking && params.thinkingLevel
       ? {
           thinkingLevel:
-            apiModelName === 'gemini-4-hydrogen'
+            apiModelName === 'gemini-4-hydrogen' || apiModelName === 'gemini-helium'
               ? params.thinkingLevel
               : params.thinkingLevel === ThinkingLevel.XHIGH
                 ? ThinkingLevel.HIGH
@@ -1576,10 +1740,10 @@ function buildRoleContextForDomain(route: SpecialistRoute, decision: Orchestrati
     return `${prefix} Operate in 2026 Principal Researcher & Security Auditor mode: decompose from first principles, cite verified sources cleanly, separate facts from hypotheses, and evaluate concrete trade-offs and security bounds.`;
   }
   if (decision.domain === 'writing_editorial') {
-    return `${prefix} Operate in 2026 Senior Editorial Writer & Research Synthesist mode: lead with a crisp thesis, deliver deep domain-authentic prose with rigorous evidence, and eliminate filler.`;
+    return `${prefix} Operate as a 2026 Senior Editorial Writer: match the user's language and requested form, lead with a concrete thesis, keep a human cadence, use precise evidence, and cut filler, hedging, and stock AI phrasing.`;
   }
   if (isCoding) {
-    return `${prefix} Operate in 2026 Frontier Principal Software Engineer mode: deliver complete, production-ready, deeply architected, zero-placeholder code with strict type safety and optimal complexity.`;
+    return `${prefix} Operate as a 2026 Frontier Principal Software Engineer: deliver complete runnable code, preserve existing architecture, handle edge cases, keep strict types, and never invent APIs, files, or test results.`;
   }
   return `${prefix} Respond with frontier precision, zero fluff, and direct synthesis.`;
 }
@@ -1631,8 +1795,8 @@ export async function invokeSpecialistWithFailover(params: {
     label: entry.label,
     isFreeTier: entry.costTier === 'free',
     timeoutMs: isDeepTask ? 22_000 : 12_000,
-    ...(params.decision.domain === 'writing_editorial' ? { temperature: 0.45, maxTokens: 8192 } : {}),
-    ...(isCoding ? { temperature: 0.15, maxTokens: 8192 } : {})
+    ...(params.decision.domain === 'writing_editorial' ? { temperature: 0.55, maxTokens: 8192 } : {}),
+    ...(isCoding ? { temperature: 0.12, maxTokens: 8192 } : {})
   };
 
   const domainRoutes = params.decision.candidateRoutes.length
@@ -1688,7 +1852,7 @@ export async function invokeSpecialistWithFailover(params: {
     attempts += 1;
     const requestedTimeoutMs =
       route.provider === 'gemini' &&
-      route.model === 'gemini-4-hydrogen' &&
+      (route.model === 'gemini-4-hydrogen' || route.model === 'gemini-helium') &&
       geminiThinkingLevel === ThinkingLevel.XHIGH
         ? Math.max(route.timeoutMs, 32_000)
         : route.timeoutMs;
@@ -1729,10 +1893,14 @@ export async function invokeSpecialistWithFailover(params: {
     const attemptStart = Date.now();
     const hideUnderlyingModel = Boolean(entry.isAutoOrchestrator);
     const isThinkingRoute =
-      (route.provider === 'gemini' && route.model === 'gemini-4-hydrogen') ||
-      /nemotron|deepseek|gpt-oss-120b|reasoning|qwen3/i.test(route.model);
+      (route.provider === 'gemini' &&
+        (route.model === 'gemini-4-hydrogen' ||
+          route.model === 'gemini-helium' ||
+          route.model === 'gemini-3.8-flash')) ||
+      /nemotron|deepseek|gpt-oss-120b|reasoning|qwen3|glm-5/i.test(route.model);
     const thinkingLabel =
-      route.provider === 'gemini' && route.model === 'gemini-4-hydrogen'
+      route.provider === 'gemini' &&
+      (route.model === 'gemini-4-hydrogen' || route.model === 'gemini-helium')
         ? geminiThinkingLevel === ThinkingLevel.XHIGH
           ? 'Extended reasoning'
           : geminiThinkingLevel === ThinkingLevel.HIGH

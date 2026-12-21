@@ -18,6 +18,8 @@ export const PROVIDER_DAILY_LIMITS_24H: Record<ModelProvider, number> = {
   xkiro: 6
 };
 
+export const PRYZM_DAILY_LIMIT_24H = 22;
+
 export const RATE_LIMIT_CONFIG = {
   maxRequestsPerMinute: 6,
   maxRequestsPerDay:
@@ -398,7 +400,7 @@ export function checkAndConsumeRateLimit(
   const isAuto = Boolean(modelEntry.isAutoOrchestrator);
   const provider = modelEntry.provider;
   const providerCap24h = PROVIDER_DAILY_LIMITS_24H[provider] ?? modelEntry.dailyLimit24h;
-  const modelCap24h = isAuto ? RATE_LIMIT_CONFIG.maxRequestsPerDay : providerCap24h;
+  const modelCap24h = isAuto ? PRYZM_DAILY_LIMIT_24H : providerCap24h;
 
   rec.minuteTimestamps = rec.minuteTimestamps.filter((ts) => now - ts < 60_000);
 
@@ -418,6 +420,25 @@ export function checkAndConsumeRateLimit(
       remainingMinute: 0,
       remainingDay: Math.max(0, RATE_LIMIT_CONFIG.maxRequestsPerDay - rec.dailyRequestCount),
       remainingModel24h: Math.max(0, modelCap24h - effectiveUsed),
+      modelLimit24h: modelCap24h,
+      requestsToday: rec.dailyRequestCount,
+      tokensToday: rec.dailyTokensUsed,
+      modelCountsToday: { ...rec.modelDailyCounts },
+      providerCountsToday: { ...rec.providerDailyCounts }
+    };
+  }
+
+  if (isAuto && rec.dailyRequestCount >= PRYZM_DAILY_LIMIT_24H) {
+    return {
+      allowed: false,
+      reason: `Pryzm 1 daily limit reached (${PRYZM_DAILY_LIMIT_24H}/${PRYZM_DAILY_LIMIT_24H} requests used today). Select another model or wait until 00:00 UTC reset.`,
+      retryAfterSec: 60,
+      remainingMinute: Math.max(
+        0,
+        RATE_LIMIT_CONFIG.maxRequestsPerMinute - rec.minuteTimestamps.length
+      ),
+      remainingDay: Math.max(0, RATE_LIMIT_CONFIG.maxRequestsPerDay - rec.dailyRequestCount),
+      remainingModel24h: 0,
       modelLimit24h: modelCap24h,
       requestsToday: rec.dailyRequestCount,
       tokensToday: rec.dailyTokensUsed,

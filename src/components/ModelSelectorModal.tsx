@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Search, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ModelInfo } from '../types/agent.ts';
 
 interface ModelSelectorModalProps {
@@ -167,6 +168,22 @@ export function ModelSelectorModal({
   const [activePurpose, setActivePurpose] = useState<'all' | ModelPurpose>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
   const currentModel =
     models.find((m) => m.id === selectedModelId) ||
     models.find((m) => m.providerModelName === selectedModelId) ||
@@ -213,7 +230,7 @@ export function ModelSelectorModal({
         onClick={() => setOpen(true)}
         title={usageTooltip}
         aria-label={usageTooltip}
-        className="group inline-flex h-9 max-w-full items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-2.5 text-xs theme-text-primary whitespace-nowrap min-w-0 sm:gap-2 sm:px-3 sm:max-w-none"
+        className="group inline-flex h-9 max-w-full items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-2.5 text-xs theme-text-primary whitespace-nowrap min-w-0 sm:gap-2 sm:px-3"
       >
         <span
           className={`h-2 w-2 rounded-full shrink-0 ${
@@ -230,9 +247,10 @@ export function ModelSelectorModal({
         <ChevronDown className="h-3.5 w-3.5 theme-text-muted shrink-0" strokeWidth={1.75} />
       </button>
 
-      {open && (
+      {open &&
+        createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6"
+          className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-6"
           style={{ backgroundColor: 'rgba(15, 15, 16, 0.64)', backdropFilter: 'blur(4px)' }}
           onClick={() => setOpen(false)}
           role="dialog"
@@ -256,7 +274,10 @@ export function ModelSelectorModal({
                   Models
                 </h2>
                 <span className="text-xs theme-text-muted tabular-nums truncate">
-                  {activeCount} of {models.length} available · daily quota resets 00:00 UTC
+                  <span className="sm:hidden">{activeCount}/{models.length} available</span>
+                  <span className="hidden sm:inline">
+                    {activeCount} of {models.length} available · daily quota resets 00:00 UTC
+                  </span>
                 </span>
               </div>
 
@@ -418,7 +439,8 @@ export function ModelSelectorModal({
               )}
             </div>
           </section>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

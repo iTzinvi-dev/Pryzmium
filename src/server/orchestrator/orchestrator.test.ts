@@ -118,14 +118,15 @@ test('no deprecated models exist in active allowlist or specialist routing table
     }
   }
 
-  assert.equal(resolveGeminiApiModelName('gemini-2.5-flash'), 'gemini-4-hydrogen');
-  assert.equal(resolveGeminiApiModelName('gemini-2.5-pro'), 'gemini-4-hydrogen');
-  assert.equal(resolveGeminiApiModelName('gemini-3.5-flash-lite'), 'gemini-3.1-flash-lite');
-  assert.equal(resolveGeminiApiModelName('gemini-3.8-flash'), 'gemini-4-hydrogen');
+  assert.equal(resolveGeminiApiModelName('gemini-2.5-flash'), 'gemini-3.5-flash-lite');
+  assert.equal(resolveGeminiApiModelName('gemini-2.5-pro'), 'gemini-3.8-flash');
+  assert.equal(resolveGeminiApiModelName('gemini-3.5-flash-lite'), 'gemini-3.5-flash-lite');
+  assert.equal(resolveGeminiApiModelName('gemini-3.8-flash'), 'gemini-3.8-flash');
+  assert.equal(resolveGeminiApiModelName('gemini-helium'), 'gemini-helium');
 
   assert.equal(MODEL_ALLOWLIST[0].id, 'pryzmium/orchestrator-auto');
   assert.equal(MODEL_ALLOWLIST[0].label, 'Pryzm 1');
-  assert.equal(MODEL_ALLOWLIST[0].dailyLimit24h, 53);
+  assert.equal(MODEL_ALLOWLIST[0].dailyLimit24h, 22);
 
   for (const model of MODEL_ALLOWLIST) {
     assert.notEqual(String(model.provider), 'omniroute');
@@ -162,7 +163,7 @@ test('compressConversationContext compacts older turns and untrusted tool bloat 
 });
 
 test('Pryzm 1 auto orchestrator is not blocked when Gemini reaches its 12-request daily cap', async () => {
-  const { checkAndConsumeRateLimit, RATE_LIMIT_CONFIG, resetUserQuotaRecord } = await import(
+  const { checkAndConsumeRateLimit, PRYZM_DAILY_LIMIT_24H, resetUserQuotaRecord } = await import(
     '../../lib/security/ratelimit.ts'
   );
   const testUid = 'test_pryzm1_quota_isolation';
@@ -175,8 +176,9 @@ test('Pryzm 1 auto orchestrator is not blocked when Gemini reaches its 12-reques
     }
     const autoCheck = checkAndConsumeRateLimit(testUid, 'pryzmium/orchestrator-auto', 100);
     assert.equal(autoCheck.allowed, true);
-    assert.equal(autoCheck.modelLimit24h, RATE_LIMIT_CONFIG.maxRequestsPerDay);
-    assert.equal(autoCheck.remainingModel24h, RATE_LIMIT_CONFIG.maxRequestsPerDay - 5);
+    assert.equal(autoCheck.modelLimit24h, PRYZM_DAILY_LIMIT_24H);
+    assert.equal(autoCheck.remainingModel24h, PRYZM_DAILY_LIMIT_24H - 5);
+    assert.equal(PRYZM_DAILY_LIMIT_24H, 22);
     assert.equal(autoCheck.providerCountsToday.gemini, 4);
   } finally {
     resetUserQuotaRecord(testUid);
@@ -195,6 +197,15 @@ test('getAllowlistedModel distinguishes Pryzm 1 auto router from direct gemini-4
   const geminiDirect = getAllowlistedModel('gemini-4-hydrogen');
   assert.equal(geminiDirect.id, 'gemini-4-hydrogen');
   assert.notEqual(geminiDirect.isAutoOrchestrator, true);
+
+  const geminiFlash = getAllowlistedModel('gemini-3.8-flash');
+  assert.equal(geminiFlash.id, 'gemini-3.8-flash');
+  assert.equal(geminiFlash.providerModelName, 'gemini-3.8-flash');
+  assert.notEqual(geminiFlash.isAutoOrchestrator, true);
+
+  const qwenCoder = getAllowlistedModel('xkiro/qwen/qwen3-coder-plus:free');
+  assert.equal(qwenCoder.provider, 'xkiro');
+  assert.equal(qwenCoder.providerModelName, 'qwen/qwen3-coder-plus:free');
 });
 
 test('gateway allowlist and specialist table exclude stale dead 2025/2026 upstream slugs', () => {
@@ -202,8 +213,10 @@ test('gateway allowlist and specialist table exclude stale dead 2025/2026 upstre
     'poolside/laguna-s-2.1:free',
     'openrouter/poolside/laguna-s-2.1:free',
     'liquid/lfm-2.5-2.6b:free',
-    'qwen/qwen3.8-max:free',
-    'qwen/qwen3-coder-plus:free',
+    'cohere/north-mini-code:free',
+    'openrouter/cohere/north-mini-code:free',
+    'mistralai/mistral-large-4-0',
+    'xkiro/mistralai/mistral-large-4-0',
     'meituan/longcat-2.0'
   ]);
 
@@ -423,18 +436,18 @@ test('liveModelCatalog hides (xKiro)/(Free) tags and filters paid models except 
     openRouterModels.map((m) => m.id),
     ['openrouter/google/gemma-4-31b-it:free', 'openrouter/minimax/minimax-m3.1-flash']
   );
-  assert.equal(openRouterModels[0]?.label, 'Google Gemma 4 31B');
+  assert.equal(openRouterModels[0]?.label, 'Gemma 4 31B');
   assert.equal(openRouterModels[1]?.label, 'MiniMax M3.1 Flash');
 
   const xkiroModels = filterDiscoveredProviderModels('xkiro', [
-    { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash (xKiro)', context_window: 1000000, is_free: true },
-    { id: 'google/gemini-3.1-pro', name: 'Gemini 3.1 Pro (xKiro)', context_window: 1000000, pricing: { prompt: '0.000002', completion: '0.000008' } },
-    { id: 'minimax/minimax-m3.1-flash', name: 'MiniMax M3.1 Flash (xKiro)', context_window: 1000000, is_free: false, pricing: { prompt: '0.0000002', completion: '0.0000008' } }
+    { id: 'qwen/qwen3.8-max:free', display_name: 'Qwen3.8 Max (Free)', context_length: 1000000, access_tier: 'free', pricing: { input: 0, output: 0 } },
+    { id: 'google/gemini-3.1-pro', display_name: 'Gemini 3.1 Pro', context_length: 1000000, access_tier: 'paid', pricing: { input: 2, output: 8 } },
+    { id: 'minimax/minimax-m3.1-flash', display_name: 'MiniMax M3.1 Flash', context_length: 1000000, access_tier: 'paid', pricing: { input: 0.15, output: 0.6 } }
   ]);
   assert.deepEqual(
     xkiroModels.map((m) => m.id),
-    ['xkiro/google/gemini-3.8-flash', 'xkiro/minimax/minimax-m3.1-flash']
+    ['xkiro/qwen/qwen3.8-max:free', 'xkiro/minimax/minimax-m3.1-flash']
   );
-  assert.equal(xkiroModels[0]?.label, 'Gemini 3.8 Flash');
+  assert.equal(xkiroModels[0]?.label, 'Qwen3.8 Max');
   assert.equal(xkiroModels[1]?.label, 'MiniMax M3.1 Flash');
 });

@@ -282,8 +282,8 @@ function normalizeWorkspaceModelId(rawModelId?: string | null): string {
   ) {
     return DEFAULT_GEMINI_FREE_MODEL_ID;
   }
-  if (trimmed === 'gemini-3.8-flash' || trimmed === 'gemini/gemini-3.8-flash') {
-    return 'gemini-4-hydrogen';
+  if (trimmed === 'gemini/gemini-3.8-flash') {
+    return 'gemini-3.8-flash';
   }
   return trimmed;
 }
@@ -1801,6 +1801,7 @@ export default function App() {
   const [selectedModelId, setSelectedModelId] = useState<string>(
     DEFAULT_GEMINI_FREE_MODEL_ID
   );
+  const syncedModelChatIdRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
   const [pendingActionsMap, setPendingActionsMap] = useState<Record<string, PendingActionDoc>>({});
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
@@ -2435,11 +2436,6 @@ export default function App() {
       return;
     }
 
-    const activeChat = chats.find((c) => c.chatId === activeChatId);
-    if (activeChat && activeChat.modelId) {
-      setSelectedModelId(normalizeWorkspaceModelId(activeChat.modelId));
-    }
-
     try {
       localStorage.setItem(`vektor_active_chat_${user.uid}`, activeChatId);
     } catch {
@@ -2516,6 +2512,21 @@ export default function App() {
 
     return () => unsubMessages();
   }, [user, profileReady, activeChatId]);
+
+  useEffect(() => {
+    if (!activeChatId) {
+      syncedModelChatIdRef.current = null;
+      return;
+    }
+    if (syncedModelChatIdRef.current === activeChatId) {
+      return;
+    }
+    const activeChat = chats.find((c) => c.chatId === activeChatId);
+    if (activeChat?.modelId) {
+      syncedModelChatIdRef.current = activeChatId;
+      setSelectedModelId(normalizeWorkspaceModelId(activeChat.modelId));
+    }
+  }, [activeChatId, chats]);
 
   useEffect(() => {
     if (!user || !profileReady || !activeChatId) {
@@ -3052,13 +3063,15 @@ export default function App() {
   };
 
   const handleModelSwitch = async (nextModelId: string) => {
-    setSelectedModelId(nextModelId);
+    const cleanModelId = normalizeWorkspaceModelId(nextModelId);
+    syncedModelChatIdRef.current = activeChatId;
+    setSelectedModelId(cleanModelId);
     if (!user || !activeChatId) return;
 
     if (user.isServerSession) {
       const localData = loadLocalVault(user);
       localData.chats = localData.chats.map((c) =>
-        c.chatId === activeChatId ? { ...c, modelId: nextModelId } : c
+        c.chatId === activeChatId ? { ...c, modelId: cleanModelId } : c
       );
       saveLocalVault(user.uid, localData);
       setChats(localData.chats);
@@ -3067,7 +3080,7 @@ export default function App() {
 
     try {
       await updateDoc(doc(db, 'users', user.uid, 'chats', activeChatId), {
-        modelId: nextModelId,
+        modelId: cleanModelId,
         updatedAt: serverTimestamp()
       });
     } catch (err) {

@@ -52,11 +52,8 @@ export const LEGACY_SPECIALIST_ALIASES: Record<string, string> = {
   'llama-3.2-11b-vision-preview': 'qwen/qwen3.8-27b',
   'llama-3.2-90b-vision-preview': 'openai/gpt-oss-120b',
   'whisper-large-v3-turbo': 'openai/gpt-oss-20b',
-  'gemini-2.5-flash': 'gemini-4-hydrogen',
-  'gemini-2.5-pro': 'gemini-4-hydrogen',
-  'gemini-3.8-flash': 'gemini-4-hydrogen',
-  'gemini-3.5-flash-lite': 'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview': 'gemini-4-hydrogen',
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
   'gemini-3.1-flash-lite-preview': 'gemini-3.1-flash-lite',
   'meta-llama/llama-3.1-405b-instruct:free': 'nvidia/nemotron-3-ultra-550b-a55b:free',
   'qwen/qwen-2.5-coder-32b-instruct:free': 'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -65,25 +62,7 @@ export const LEGACY_SPECIALIST_ALIASES: Record<string, string> = {
   'mistralai/mistral-7b-instruct:free': 'nvidia/nemotron-3.5-lightning:free',
   'liquid/lfm-2.5-2.6b:free': 'liquid/lfm-3-1.7b:free',
   'meta-llama/llama-3.2-11b-vision-instruct:free': 'nvidia/nemotron-3.5-super-vl:free',
-  'qwen/qwen3-coder-plus:free': 'mistralai/devstral-medium',
-  'qwen/qwen3.8-max:free': 'mistralai/mistral-large-4-0',
-  'qwen/qwen3.7-max:free': 'mistralai/mistral-large-2512',
-  'qwen/qwen3.7-plus:free': 'mistralai/mistral-medium-3.5',
-  'qwen/qwen3.7-flash:free': 'deepseek/deepseek-v4.1-flash',
-  'qwen/qwen3.6-plus:free': 'mistralai/mistral-medium-3.5',
-  'qwen/qwen3.6-max-preview:free': 'mistralai/mistral-large-4-0',
-  'qwen/qwen3.6-27b:free': 'mistralai/mistral-small-2603',
-  'qwen/qwen3.6-35b-a3b:free': 'mistralai/codestral-2508',
-  'qwen/qwen3.5-plus:free': 'mistralai/mistral-medium-3.5',
-  'qwen/qwen3.5-omni-plus:free': 'cohere/command-a-plus',
-  'qwen/qwen3.5-flash:free': 'deepseek/deepseek-v4.1-flash',
-  'qwen/qwen3.5-397b-a17b:free': 'nvidia/nemotron-3-ultra',
-  'qwen/qwen3.5-omni-flash:free': 'deepseek/deepseek-v4.1-flash',
-  'qwen/qwen3-max:free': 'mistralai/mistral-large-4-0',
-  'qwen/qwen-plus-2025-07-28:free': 'mistralai/mistral-medium-3.5',
-  'qwen/qwen3-vl-plus:free': 'nvidia/nemotron-3.5-super-vl',
-  'qwen/qwen3-omni-flash:free': 'deepseek/deepseek-v4.1-flash',
-  'qwen/qwen3.8-omni-flash:free': 'deepseek/deepseek-v4.1-flash',
+  'cohere/north-mini-code:free': 'scaledown/toolcall:free',
   'meituan/longcat-2.5-preview:free': 'cohere/command-a-plus',
   'meituan/longcat-2.0': 'cohere/command-a'
 };
@@ -92,10 +71,42 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
   coding_backend: [
     {
       provider: 'gemini',
+      model: 'gemini-helium',
+      label: 'Gemini Helium',
+      isFreeTier: true,
+      timeoutMs: 24_000
+    },
+    {
+      provider: 'gemini',
       model: 'gemini-4-hydrogen',
       label: 'Gemini 4 Hydrogen',
       isFreeTier: true,
       timeoutMs: 22_000
+    },
+    {
+      provider: 'gemini',
+      model: 'gemini-3.8-flash',
+      label: 'Gemini 3.8 Flash',
+      isFreeTier: true,
+      timeoutMs: 22_000
+    },
+    {
+      provider: 'xkiro',
+      model: 'qwen/qwen3-coder-plus:free',
+      label: 'Qwen3 Coder Plus',
+      isFreeTier: true,
+      timeoutMs: 20_000,
+      temperature: 0.12,
+      maxTokens: 8192
+    },
+    {
+      provider: 'openrouter',
+      model: 'z-ai/glm-5.3:free',
+      label: 'GLM 5.3',
+      isFreeTier: true,
+      timeoutMs: 22_000,
+      temperature: 0.12,
+      maxTokens: 8192
     },
     {
       provider: 'groq',
@@ -103,16 +114,7 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       label: 'GPT-OSS 120B',
       isFreeTier: true,
       timeoutMs: 18_000,
-      temperature: 0.15,
-      maxTokens: 8192
-    },
-    {
-      provider: 'xkiro',
-      model: 'mistralai/devstral-medium',
-      label: 'Devstral 2',
-      isFreeTier: true,
-      timeoutMs: 20_000,
-      temperature: 0.15,
+      temperature: 0.12,
       maxTokens: 8192
     },
     {
@@ -121,25 +123,7 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       label: 'Nemotron 3 Ultra 550B',
       isFreeTier: true,
       timeoutMs: 22_000,
-      temperature: 0.15,
-      maxTokens: 8192
-    },
-    {
-      provider: 'xkiro',
-      model: 'deepseek/deepseek-v4-pro-0813',
-      label: 'DeepSeek V4 Pro 0813',
-      isFreeTier: true,
-      timeoutMs: 20_000,
-      temperature: 0.15,
-      maxTokens: 8192
-    },
-    {
-      provider: 'openrouter',
-      model: 'cohere/north-mini-code:free',
-      label: 'Cohere North Mini Code',
-      isFreeTier: true,
-      timeoutMs: 16_000,
-      temperature: 0.15,
+      temperature: 0.12,
       maxTokens: 8192
     },
     {
@@ -148,18 +132,25 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       label: 'Gemma 4 31B',
       isFreeTier: true,
       timeoutMs: 16_000,
-      temperature: 0.15,
+      temperature: 0.12,
       maxTokens: 6144
     },
     {
       provider: 'gemini',
-      model: 'gemini-3.1-flash-lite',
-      label: 'Gemini 3.1 Flash Lite',
+      model: 'gemma-4-31b-it',
+      label: 'Gemma 4 31B',
       isFreeTier: true,
-      timeoutMs: 12_000
+      timeoutMs: 16_000
     }
   ],
   ui_design_frontend: [
+    {
+      provider: 'gemini',
+      model: 'gemini-helium',
+      label: 'Gemini Helium',
+      isFreeTier: true,
+      timeoutMs: 22_000
+    },
     {
       provider: 'gemini',
       model: 'gemini-4-hydrogen',
@@ -169,11 +160,20 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
     },
     {
       provider: 'xkiro',
-      model: 'mistralai/devstral-medium',
-      label: 'Devstral 2',
+      model: 'qwen/qwen3-coder-plus:free',
+      label: 'Qwen3 Coder Plus',
       isFreeTier: true,
       timeoutMs: 20_000,
-      temperature: 0.25,
+      temperature: 0.22,
+      maxTokens: 8192
+    },
+    {
+      provider: 'openrouter',
+      model: 'z-ai/glm-5.3:free',
+      label: 'GLM 5.3',
+      isFreeTier: true,
+      timeoutMs: 18_000,
+      temperature: 0.22,
       maxTokens: 8192
     },
     {
@@ -202,16 +202,16 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       timeoutMs: 15_000,
       temperature: 0.25,
       maxTokens: 6144
-    },
-    {
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-lite',
-      label: 'Gemini 3.1 Flash Lite',
-      isFreeTier: true,
-      timeoutMs: 12_000
     }
   ],
   deep_reasoning_security: [
+    {
+      provider: 'gemini',
+      model: 'gemini-helium',
+      label: 'Gemini Helium',
+      isFreeTier: true,
+      timeoutMs: 28_000
+    },
     {
       provider: 'gemini',
       model: 'gemini-4-hydrogen',
@@ -220,11 +220,29 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       timeoutMs: 28_000
     },
     {
+      provider: 'xkiro',
+      model: 'qwen/qwen3.8-max:free',
+      label: 'Qwen3.8 Max',
+      isFreeTier: true,
+      timeoutMs: 22_000,
+      temperature: 0.15,
+      maxTokens: 8192
+    },
+    {
       provider: 'openrouter',
       model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
       label: 'Nemotron 3 Ultra 550B',
       isFreeTier: true,
       timeoutMs: 22_000,
+      temperature: 0.15,
+      maxTokens: 8192
+    },
+    {
+      provider: 'openrouter',
+      model: 'z-ai/glm-5.3:free',
+      label: 'GLM 5.3',
+      isFreeTier: true,
+      timeoutMs: 20_000,
       temperature: 0.15,
       maxTokens: 8192
     },
@@ -238,15 +256,6 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       maxTokens: 8192
     },
     {
-      provider: 'xkiro',
-      model: 'mistralai/mistral-large-4-0',
-      label: 'Mistral Large 4',
-      isFreeTier: true,
-      timeoutMs: 20_000,
-      temperature: 0.2,
-      maxTokens: 8192
-    },
-    {
       provider: 'openrouter',
       model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       label: 'Nemotron 3 Nano Omni Reasoning',
@@ -254,39 +263,48 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       timeoutMs: 18_000,
       temperature: 0.15,
       maxTokens: 8192
-    },
-    {
-      provider: 'xkiro',
-      model: 'deepseek/deepseek-v4-pro-0813',
-      label: 'DeepSeek V4 Pro 0813',
-      isFreeTier: true,
-      timeoutMs: 20_000,
-      temperature: 0.15,
-      maxTokens: 8192
-    },
-    {
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-lite',
-      label: 'Gemini 3.1 Flash Lite',
-      isFreeTier: true,
-      timeoutMs: 12_000
     }
   ],
   writing_editorial: [
     {
       provider: 'gemini',
-      model: 'gemini-4-hydrogen',
-      label: 'Gemini 4 Hydrogen',
+      model: 'gemini-helium',
+      label: 'Gemini Helium',
+      isFreeTier: true,
+      timeoutMs: 22_000
+    },
+    {
+      provider: 'gemini',
+      model: 'gemini-3.8-flash',
+      label: 'Gemini 3.8 Flash',
       isFreeTier: true,
       timeoutMs: 20_000
     },
     {
       provider: 'xkiro',
-      model: 'mistralai/mistral-large-4-0',
-      label: 'Mistral Large 4',
+      model: 'qwen/qwen3.8-max:free',
+      label: 'Qwen3.8 Max',
+      isFreeTier: true,
+      timeoutMs: 20_000,
+      temperature: 0.55,
+      maxTokens: 8192
+    },
+    {
+      provider: 'openrouter',
+      model: 'z-ai/glm-5.3:free',
+      label: 'GLM 5.3',
+      isFreeTier: true,
+      timeoutMs: 20_000,
+      temperature: 0.55,
+      maxTokens: 8192
+    },
+    {
+      provider: 'xkiro',
+      model: 'cohere/command-a-plus',
+      label: 'Command A+',
       isFreeTier: true,
       timeoutMs: 18_000,
-      temperature: 0.45,
+      temperature: 0.5,
       maxTokens: 8192
     },
     {
@@ -295,17 +313,8 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       label: 'Nemotron 3 Ultra 550B',
       isFreeTier: true,
       timeoutMs: 18_000,
-      temperature: 0.45,
+      temperature: 0.5,
       maxTokens: 6144
-    },
-    {
-      provider: 'xkiro',
-      model: 'mistralai/mistral-medium-3.5',
-      label: 'Mistral Medium 3.5',
-      isFreeTier: true,
-      timeoutMs: 15_000,
-      temperature: 0.45,
-      maxTokens: 4096
     },
     {
       provider: 'groq',
@@ -313,24 +322,15 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
       label: 'Qwen 3.8 27B',
       isFreeTier: true,
       timeoutMs: 14_000,
-      temperature: 0.45,
-      maxTokens: 4096
-    },
-    {
-      provider: 'openrouter',
-      model: 'google/gemma-4-31b-it:free',
-      label: 'Gemma 4 31B',
-      isFreeTier: true,
-      timeoutMs: 15_000,
-      temperature: 0.45,
-      maxTokens: 4096
+      temperature: 0.5,
+      maxTokens: 6144
     },
     {
       provider: 'gemini',
-      model: 'gemini-3.1-flash-lite',
-      label: 'Gemini 3.1 Flash Lite',
+      model: 'gemini-4-hydrogen',
+      label: 'Gemini 4 Hydrogen',
       isFreeTier: true,
-      timeoutMs: 12_000
+      timeoutMs: 18_000
     }
   ],
   workspace_action: [
@@ -352,15 +352,15 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
     },
     {
       provider: 'gemini',
-      model: 'gemini-3.1-flash-lite',
-      label: 'Gemini 3.1 Flash Lite',
+      model: 'gemini-3.5-flash-lite',
+      label: 'Gemini 3.5 Flash-Lite',
       isFreeTier: true,
       timeoutMs: 10_000
     },
     {
       provider: 'xkiro',
-      model: 'mistralai/mistral-large-2512',
-      label: 'Mistral Large 3',
+      model: 'qwen/qwen3.7-plus:free',
+      label: 'Qwen3.7 Plus',
       isFreeTier: true,
       timeoutMs: 12_000,
       temperature: 0.1,
@@ -388,8 +388,8 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
     },
     {
       provider: 'gemini',
-      model: 'gemini-3.1-flash-lite',
-      label: 'Gemini 3.1 Flash Lite',
+      model: 'gemini-3.5-flash-lite',
+      label: 'Gemini 3.5 Flash-Lite',
       isFreeTier: true,
       timeoutMs: 10_000
     },
@@ -404,15 +404,15 @@ export const SPECIALIST_ROUTING_TABLE: Record<TaskDomain, SpecialistRoute[]> = {
     },
     {
       provider: 'gemini',
-      model: 'gemini-4-hydrogen',
-      label: 'Gemini 4 Hydrogen',
+      model: 'gemini-helium',
+      label: 'Gemini Helium',
       isFreeTier: true,
       timeoutMs: 12_000
     },
     {
       provider: 'xkiro',
-      model: 'deepseek/deepseek-v4.1-flash',
-      label: 'DeepSeek V4.1 Flash',
+      model: 'qwen/qwen3.7-flash:free',
+      label: 'Qwen3.7 Flash',
       isFreeTier: true,
       timeoutMs: 12_000,
       temperature: 0.35,
@@ -464,14 +464,7 @@ export function resolveGeminiApiModelName(rawModelName: string): string {
   const cleaned = (rawModelName || '').trim().replace(/^gemini\//, '');
   if (!cleaned) return 'gemini-4-hydrogen';
   const mapped = LEGACY_SPECIALIST_ALIASES[cleaned] || cleaned;
-  if (
-    mapped === 'gemini-4-hydrogen' ||
-    mapped === 'gemini-3.1-flash-lite' ||
-    mapped === 'gemini-flash-latest' ||
-    mapped === 'gemini-3.1-pro-preview' ||
-    mapped === 'gemini-4-argon' ||
-    mapped === 'gemini-4-carbon'
-  ) {
+  if (/^(gemini-|gemma-)/i.test(mapped)) {
     return mapped;
   }
   return 'gemini-4-hydrogen';

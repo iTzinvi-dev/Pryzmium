@@ -6202,7 +6202,7 @@ export default function App() {
 
           <span
             aria-hidden="true"
-            className="hidden min-[430px]:block h-4 w-px shrink-0 lg:hidden"
+            className="hidden h-4 w-px shrink-0"
             style={{ backgroundColor: 'var(--border-strong)' }}
           />
 
@@ -6278,7 +6278,7 @@ export default function App() {
           </nav>
 
           {activeTab === 'workspace' ? (
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 overflow-hidden">
               <ModelSelectorModal
                 models={models}
                 selectedModelId={selectedModelId}

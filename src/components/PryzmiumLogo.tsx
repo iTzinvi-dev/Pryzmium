@@ -10,7 +10,7 @@ export function PryzmiumLogo({ compactOnMobile = false }: { compactOnMobile?: bo
       </span>
       <span
         className={`font-display text-[18px] font-semibold tracking-[-0.03em] theme-text-primary ${
-          compactOnMobile ? 'hidden min-[430px]:inline' : ''
+          compactOnMobile ? 'hidden lg:inline' : ''
         }`}
       >
         Pryzmium

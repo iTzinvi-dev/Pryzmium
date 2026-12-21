@@ -210,7 +210,7 @@ export function ModelSelectorModal({
         onClick={() => setOpen(true)}
         title={usageTooltip}
         aria-label={usageTooltip}
-        className="group inline-flex h-9 items-center gap-2 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs theme-text-primary whitespace-nowrap shrink-0 max-w-[60vw] sm:max-w-none overflow-hidden"
+        className="group inline-flex h-9 max-w-full items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-2.5 text-xs theme-text-primary whitespace-nowrap min-w-0 sm:gap-2 sm:px-3 sm:max-w-none"
       >
         <span
           className={`h-2 w-2 rounded-full shrink-0 ${

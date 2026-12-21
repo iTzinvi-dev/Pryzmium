@@ -1,4 +1,4 @@
-export function PryzmiumLogo() {
+export function PryzmiumLogo({ compactOnMobile = false }: { compactOnMobile?: boolean }) {
   return (
     <span className="inline-flex items-center gap-2 select-none">
       <span
@@ -8,7 +8,11 @@ export function PryzmiumLogo() {
       >
         <span className="font-display text-[15px] font-semibold leading-none">P</span>
       </span>
-      <span className="font-display text-[18px] font-semibold tracking-[-0.03em] theme-text-primary">
+      <span
+        className={`font-display text-[18px] font-semibold tracking-[-0.03em] theme-text-primary ${
+          compactOnMobile ? 'hidden min-[430px]:inline' : ''
+        }`}
+      >
         Pryzmium
       </span>
     </span>

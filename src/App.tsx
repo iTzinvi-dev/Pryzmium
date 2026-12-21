@@ -6154,8 +6154,8 @@ export default function App() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <header className="app-header sticky top-0 z-30 shrink-0 flex items-center justify-between gap-3 border-b theme-border px-3.5 sm:px-5 h-14">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+      <header className="app-header sticky top-0 z-30 shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-b theme-border px-3 sm:px-5 h-14">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setIsMenuOpen((prev) => !prev)}
@@ -6184,12 +6184,12 @@ export default function App() {
             aria-label="Pryzmium Workspace"
             className="inline-flex items-center shrink-0 lg:hidden"
           >
-            <PryzmiumLogo />
+            <PryzmiumLogo compactOnMobile />
           </a>
 
           <span
             aria-hidden="true"
-            className="h-4 w-px shrink-0 lg:hidden"
+            className="hidden min-[430px]:block h-4 w-px shrink-0 lg:hidden"
             style={{ backgroundColor: 'var(--border-strong)' }}
           />
 
@@ -6265,7 +6265,7 @@ export default function App() {
           </nav>
 
           {activeTab === 'workspace' ? (
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <ModelSelectorModal
                 models={models}
                 selectedModelId={selectedModelId}

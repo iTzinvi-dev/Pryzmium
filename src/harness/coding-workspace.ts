@@ -11,6 +11,9 @@ const MAX_FILE_CHARS = 40_000;
 const MAX_READ_CHARS = 24_000;
 const MAX_GREP_HITS = 60;
 const MAX_GLOB_HITS = 120;
+const MAX_GREP_PATTERN_CHARS = 120;
+const MAX_GREP_LINE_CHARS = 4_000;
+const MAX_GREP_QUANTIFIERS = 8;
 const BASH_TIMEOUT_MS = 12_000;
 const BASH_OUTPUT_LIMIT = 8_000;
 
@@ -135,6 +138,34 @@ function listRelativeFiles(sessionId: string): string[] {
 
   walk(root);
   return files.sort((a, b) => a.localeCompare(b));
+}
+
+function escapeLiteralPattern(pattern: string): string {
+  return pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isUnsafeGrepPattern(pattern: string): boolean {
+  if (pattern.length > MAX_GREP_PATTERN_CHARS) return true;
+  if (/\\[1-9]/.test(pattern)) return true;
+  if (/\([^)]*[+*][^)]*\)[+*{]/.test(pattern)) return true;
+  if (/(\+|\*|\{\d+,?\d*\})\s*(\+|\*|\{\d+,?\d*\})/.test(pattern)) return true;
+  const quantifiers = pattern.match(/[+*]|{\d+,?\d*}/g) || [];
+  return quantifiers.length > MAX_GREP_QUANTIFIERS;
+}
+
+function compileSafeGrepMatcher(
+  pattern: string,
+  options: { literal: boolean; caseInsensitive: boolean }
+): RegExp {
+  const flags = options.caseInsensitive ? 'i' : '';
+  if (options.literal || isUnsafeGrepPattern(pattern)) {
+    return new RegExp(escapeLiteralPattern(pattern), flags || 'i');
+  }
+  try {
+    return new RegExp(pattern, flags);
+  } catch {
+    return new RegExp(escapeLiteralPattern(pattern), 'i');
+  }
 }
 
 function globToRegExp(pattern: string): RegExp {
@@ -306,17 +337,13 @@ export function grepWorkspaceFiles(params: {
   caseInsensitive?: boolean;
 }): Array<{ path: string; line: number; text: string }> {
   ensureCodingWorkspace(params.sessionId);
-  const needle = params.pattern.trim();
+  const needle = params.pattern.trim().slice(0, MAX_GREP_PATTERN_CHARS);
   if (!needle) return [];
 
-  let matcher: RegExp;
-  try {
-    matcher = params.literal
-      ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), params.caseInsensitive === false ? '' : 'i')
-      : new RegExp(needle, params.caseInsensitive ? 'i' : '');
-  } catch {
-    matcher = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-  }
+  const matcher = compileSafeGrepMatcher(needle, {
+    literal: Boolean(params.literal),
+    caseInsensitive: params.literal ? params.caseInsensitive !== false : Boolean(params.caseInsensitive)
+  });
 
   const globMatcher = params.glob ? globToRegExp(params.glob) : null;
   const prefix = params.path ? normalizeRelativePath(params.path) : '';
@@ -330,7 +357,9 @@ export function grepWorkspaceFiles(params: {
     const content = readScratchFile(params.sessionId, relativePath).content;
     const lines = content.split('\n');
     lines.forEach((text, index) => {
-      if (matcher.test(text)) {
+      const sample = text.length > MAX_GREP_LINE_CHARS ? text.slice(0, MAX_GREP_LINE_CHARS) : text;
+      matcher.lastIndex = 0;
+      if (matcher.test(sample)) {
         hits.push({ path: relativePath, line: index + 1, text: text.slice(0, 240) });
       }
     });

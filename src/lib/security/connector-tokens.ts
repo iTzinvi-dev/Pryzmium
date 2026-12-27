@@ -46,14 +46,41 @@ export function deleteConnectorToken(uid: string, provider: TokenConnectorId): v
   persistStore(store);
 }
 
+function isTruthyEnvFlag(raw: string | undefined): boolean {
+  const value = (raw || '').trim().toLowerCase();
+  return value === '1' || value === 'true' || value === 'yes' || value === 'on';
+}
+
+export function canUseOperatorConnectorTokens(uid: string): boolean {
+  const cleanUid = uid.trim();
+  if (!cleanUid) return false;
+
+  const operatorUid = (process.env.OPERATOR_UID || '').trim();
+  if (operatorUid && cleanUid === operatorUid) {
+    return true;
+  }
+
+  const explicitLocalDev = isTruthyEnvFlag(process.env.PRYZMIUM_ALLOW_DEV_CONNECTOR_TOKENS);
+  const isProduction = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+  return explicitLocalDev && !isProduction;
+}
+
+function operatorEnvToken(provider: TokenConnectorId): string | undefined {
+  if (provider === 'github') return process.env.GITHUB_PAT?.trim() || undefined;
+  if (provider === 'notion') return process.env.NOTION_TOKEN?.trim() || undefined;
+  if (provider === 'slack') return process.env.SLACK_BOT_TOKEN?.trim() || undefined;
+  return process.env.OUTLOOK_TOKEN?.trim() || undefined;
+}
+
 export function listConnectorTokenStatus(uid: string): Record<TokenConnectorId, boolean> {
   const store = loadStore();
   const row = store[uid] || {};
+  const allowOperatorFallback = canUseOperatorConnectorTokens(uid);
   return {
-    github: Boolean(row.github) || Boolean(process.env.GITHUB_PAT?.trim()),
-    notion: Boolean(row.notion) || Boolean(process.env.NOTION_TOKEN?.trim()),
-    slack: Boolean(row.slack) || Boolean(process.env.SLACK_BOT_TOKEN?.trim()),
-    outlook: Boolean(row.outlook) || Boolean(process.env.OUTLOOK_TOKEN?.trim())
+    github: Boolean(row.github) || (allowOperatorFallback && Boolean(operatorEnvToken('github'))),
+    notion: Boolean(row.notion) || (allowOperatorFallback && Boolean(operatorEnvToken('notion'))),
+    slack: Boolean(row.slack) || (allowOperatorFallback && Boolean(operatorEnvToken('slack'))),
+    outlook: Boolean(row.outlook) || (allowOperatorFallback && Boolean(operatorEnvToken('outlook')))
   };
 }
 
@@ -68,13 +95,18 @@ export function loadConnectorTokens(uid: string): Partial<Record<TokenConnectorI
         tokens[provider] = decryptToken(encrypted);
         continue;
       } catch {
-        // Fall through to optional server-level tokens.
+        // Fall through to optional operator tokens when this uid is allowed to use them.
       }
     }
   }
-  if (!tokens.github && process.env.GITHUB_PAT?.trim()) tokens.github = process.env.GITHUB_PAT.trim();
-  if (!tokens.notion && process.env.NOTION_TOKEN?.trim()) tokens.notion = process.env.NOTION_TOKEN.trim();
-  if (!tokens.slack && process.env.SLACK_BOT_TOKEN?.trim()) tokens.slack = process.env.SLACK_BOT_TOKEN.trim();
-  if (!tokens.outlook && process.env.OUTLOOK_TOKEN?.trim()) tokens.outlook = process.env.OUTLOOK_TOKEN.trim();
+
+  if (!canUseOperatorConnectorTokens(uid)) {
+    return tokens;
+  }
+
+  if (!tokens.github && operatorEnvToken('github')) tokens.github = operatorEnvToken('github');
+  if (!tokens.notion && operatorEnvToken('notion')) tokens.notion = operatorEnvToken('notion');
+  if (!tokens.slack && operatorEnvToken('slack')) tokens.slack = operatorEnvToken('slack');
+  if (!tokens.outlook && operatorEnvToken('outlook')) tokens.outlook = operatorEnvToken('outlook');
   return tokens;
 }

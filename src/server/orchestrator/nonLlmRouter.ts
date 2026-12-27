@@ -1,3 +1,4 @@
+import { abortableFetch, mergeAbortSignals, throwIfAborted } from '../../lib/security/abort.ts';
 import { ConnectorId } from '../../lib/tools/index.ts';
 import type { TaskDomain } from '../../types/agent.ts';
 import {
@@ -391,14 +392,17 @@ function extractWorkspaceIntentDeterministic(
 
 async function refineMutatingArgsWithFastExtractor(
   userMessage: string,
-  intent: ExtractedToolIntent
+  intent: ExtractedToolIntent,
+  abortSignal?: AbortSignal
 ): Promise<ExtractedToolIntent> {
   if (!intent.isMutating) return intent;
   const groqCfg = getOpenAICompatibleGatewayConfig('groq');
   if (!groqCfg) return intent;
+  throwIfAborted(abortSignal);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1_800);
+  const signal = mergeAbortSignals([controller.signal, abortSignal]);
   try {
     const schemaHint =
       intent.toolName === 'gmail_send_email' || intent.toolName === 'gmail_create_draft'
@@ -413,10 +417,10 @@ async function refineMutatingArgsWithFastExtractor(
                 ? '{"title":"string","content":"string","tag":"string"}'
                 : '{"noteId":"string"}';
 
-    const res = await fetch(`${groqCfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const res = await abortableFetch(`${groqCfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: groqCfg.headers,
-      signal: controller.signal,
+      signal,
       body: JSON.stringify({
         model: 'qwen/qwen3.8-27b',
         temperature: 0,
@@ -458,7 +462,9 @@ export async function classifyAndExtractIntent(params: {
   history?: Array<{ role: string; content: string }>;
   connectedProviders?: ConnectorId[];
   refineMutatingArgs?: boolean;
+  abortSignal?: AbortSignal;
 }): Promise<OrchestrationDecision> {
+  throwIfAborted(params.abortSignal);
   const startedAt = performance.now();
   const prompt = (params.userMessage || '').trim();
   const history = params.history || [];
@@ -546,7 +552,11 @@ export async function classifyAndExtractIntent(params: {
       : undefined;
 
   if (extractedToolIntent?.isMutating && params.refineMutatingArgs !== false) {
-    extractedToolIntent = await refineMutatingArgsWithFastExtractor(prompt, extractedToolIntent);
+    extractedToolIntent = await refineMutatingArgsWithFastExtractor(
+      prompt,
+      extractedToolIntent,
+      params.abortSignal
+    );
   }
 
   if (extractedToolIntent?.isMutating) {

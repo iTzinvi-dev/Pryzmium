@@ -3817,7 +3817,8 @@ export default function App() {
           argsPreview: action.argsPreview,
           argsHash: action.argsHash,
           serverSignature: action.serverSignature,
-          expiresAtMs: action.expiresAtMs
+          expiresAtMs: action.expiresAtMs,
+          connectedProviders
         })
       });
 

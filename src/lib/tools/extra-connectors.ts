@@ -1,5 +1,6 @@
 import { Type } from '@google/genai';
 import { z } from 'zod';
+import { abortableFetch } from '../security/abort.ts';
 import type { AgentTool, ToolExecutionContext, ToolExecutionResult } from './index.ts';
 // Type-only import: runtime values stay in index.ts to avoid a cycle.
 
@@ -22,16 +23,21 @@ function missingToken(service: string): ToolExecutionResult {
 async function googleJson(
   token: string,
   url: string,
-  init?: RequestInit
+  init?: RequestInit,
+  signal?: AbortSignal
 ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      ...(init?.headers || {})
-    }
-  });
+  const res = await abortableFetch(
+    url,
+    {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...(init?.headers || {})
+      }
+    },
+    signal
+  );
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return { ok: res.ok, status: res.status, data };
 }
@@ -39,17 +45,22 @@ async function googleJson(
 async function bearerJson(
   token: string,
   url: string,
-  init?: RequestInit
+  init?: RequestInit,
+  signal?: AbortSignal
 ): Promise<{ ok: boolean; status: number; data: unknown }> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      ...(init?.headers || {})
-    }
-  });
+  const res = await abortableFetch(
+    url,
+    {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(init?.headers || {})
+      }
+    },
+    signal
+  );
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, data };
 }
@@ -90,9 +101,13 @@ export const EXTRA_CONNECTOR_TOOLS: AgentTool[] = [
       const exportUrl = mimeType.includes('google-apps')
         ? `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=text/plain`
         : `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
-      const contentRes = await fetch(exportUrl, {
-        headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
-      });
+      const contentRes = await abortableFetch(
+        exportUrl,
+        {
+          headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
+        },
+        ctx.abortSignal
+      );
       const text = (await contentRes.text()).slice(0, 8000);
       return {
         ok: contentRes.ok,
@@ -272,9 +287,10 @@ export const EXTRA_CONNECTOR_TOOLS: AgentTool[] = [
     summarizeArgs: (args) => `eventId=${String(args.eventId || '')}`,
     execute: async (args, ctx) => {
       if (!ctx.googleAccessToken) return missingGoogle('Google Calendar');
-      const res = await fetch(
+      const res = await abortableFetch(
         `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(String(args.eventId))}`,
-        { method: 'DELETE', headers: { Authorization: `Bearer ${ctx.googleAccessToken}` } }
+        { method: 'DELETE', headers: { Authorization: `Bearer ${ctx.googleAccessToken}` } },
+        ctx.abortSignal
       );
       return {
         ok: res.ok || res.status === 204,

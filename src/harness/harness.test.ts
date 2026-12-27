@@ -144,6 +144,11 @@ test('coding workspace seeds a project and supports glob, grep, unique edit, and
   assert.equal(files.includes('src/sum.js'), true);
   const hits = grepWorkspaceFiles({ sessionId: uid, pattern: 'sum', glob: 'src/*.js' });
   assert.ok(hits.length >= 1);
+  writeScratchFile(uid, 'src/redos.js', `${'a'.repeat(40)}!\n`);
+  const started = Date.now();
+  const unsafeHits = grepWorkspaceFiles({ sessionId: uid, pattern: '(a+)+$' });
+  assert.ok(Date.now() - started < 500);
+  assert.equal(unsafeHits.length, 0);
   writeScratchFile(uid, 'src/dup.js', 'alpha\nalpha\n');
   assert.throws(() => editScratchFile(uid, 'src/dup.js', 'alpha', 'beta'));
   const edited = editScratchFile(uid, 'src/sum.js', 'return a - b;', 'return a + b;');

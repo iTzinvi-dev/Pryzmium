@@ -8,6 +8,7 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { runBoundedAgentLoop } from './src/lib/agent/loop.ts';
+import { runWithAbortSignal } from './src/lib/security/abort.ts';
 import { readScratchFile, snapshotCodingWorkspace } from './src/harness/coding-workspace.ts';
 import { getSessionPlan, getSessionTodos } from './src/harness/state.ts';
 import { isBlockedPublicPath } from './src/lib/security/static-guard.ts';
@@ -95,7 +96,9 @@ import {
 import {
   ALL_TOOLS,
   ConnectorId,
-  getToolByName
+  evaluateConfirmConnectorEnablement,
+  getToolByName,
+  isHitlConfirmableRisk
 } from './src/lib/tools/index.ts';
 
 interface ServerAuthAccount {
@@ -490,7 +493,8 @@ const ConfirmActionSchema = z.object({
   argsPreview: z.string().min(2).max(8000),
   argsHash: z.string().length(64),
   serverSignature: z.string().length(64),
-  expiresAtMs: z.number().int().positive()
+  expiresAtMs: z.number().int().positive(),
+  connectedProviders: z.array(z.enum(ALL_CONNECTOR_IDS)).max(24).optional()
 });
 
 const EncryptDemoSchema = z.object({
@@ -565,6 +569,9 @@ app.use((req, res, next) => {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Content-Security-Policy', buildContentSecurityPolicyHeader());
+    if (process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL) || isRequestSecure(req)) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     if (req.path.startsWith('/api/')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       const method = req.method.toUpperCase();
@@ -1296,19 +1303,29 @@ app.use((req, res, next) => {
         runId
       });
 
-      const result = await runBoundedAgentLoop({
-        uid,
-        requestedModelId: modelId,
-        history,
-        userMessage: message,
-        connectedProviders: connectedProviders as ConnectorId[],
-        googleAccessToken,
-        connectorTokens: loadConnectorTokens(uid),
-        chatId,
-        onActivity: (step) => {
-          upsertActivityRunStep(activeRun.runId, step);
-        }
-      });
+      const abortController = new AbortController();
+      const onClientClose = () => {
+        if (!abortController.signal.aborted) abortController.abort();
+      };
+      req.on('close', onClientClose);
+
+      const result = await runWithAbortSignal(abortController.signal, () =>
+        runBoundedAgentLoop({
+          uid,
+          requestedModelId: modelId,
+          history,
+          userMessage: message,
+          connectedProviders: connectedProviders as ConnectorId[],
+          googleAccessToken,
+          connectorTokens: loadConnectorTokens(uid),
+          chatId,
+          abortSignal: abortController.signal,
+          onActivity: (step) => {
+            upsertActivityRunStep(activeRun.runId, step);
+          }
+        })
+      );
+      req.off('close', onClientClose);
 
       finalizeTemporaryActivityRun(activeRun.runId, 'completed', {
         thinkingSummary: result.thinkingSummary
@@ -1350,6 +1367,15 @@ app.use((req, res, next) => {
       });
     } catch (err) {
       const uidOnErr = typeof req.body?.uid === 'string' ? req.body.uid : undefined;
+      const aborted = err instanceof Error && (err.name === 'AbortError' || /aborted/i.test(err.message));
+      if (aborted) {
+        if (!res.headersSent) {
+          sendCustomError(req, res, err, {
+            models: buildModelsListForUser(uidOnErr)
+          });
+        }
+        return;
+      }
       console.error('[/api/chat Error]:', redactSensitiveData(err));
       sendCustomError(req, res, err, {
         models: buildModelsListForUser(uidOnErr)
@@ -1459,8 +1485,10 @@ app.use((req, res, next) => {
     }
 
     let streamClosed = false;
+    const abortController = new AbortController();
     req.on('close', () => {
       streamClosed = true;
+      if (!abortController.signal.aborted) abortController.abort();
     });
 
     const writeSseEvent = (eventName: string, payload: unknown) => {
@@ -1481,25 +1509,28 @@ app.use((req, res, next) => {
     });
 
     try {
-      const result = await runBoundedAgentLoop({
-        uid,
-        requestedModelId: modelId,
-        history,
-        userMessage: message,
-        connectedProviders: connectedProviders as ConnectorId[],
-        googleAccessToken,
-        connectorTokens: loadConnectorTokens(uid),
-        chatId,
-        onActivity: (step) => {
-          upsertActivityRunStep(activeRun.runId, step);
-          writeSseEvent('activity', {
-            runId: activeRun.runId,
-            step
-          });
-        }
-      });
+      const result = await runWithAbortSignal(abortController.signal, () =>
+        runBoundedAgentLoop({
+          uid,
+          requestedModelId: modelId,
+          history,
+          userMessage: message,
+          connectedProviders: connectedProviders as ConnectorId[],
+          googleAccessToken,
+          connectorTokens: loadConnectorTokens(uid),
+          chatId,
+          abortSignal: abortController.signal,
+          onActivity: (step) => {
+            upsertActivityRunStep(activeRun.runId, step);
+            writeSseEvent('activity', {
+              runId: activeRun.runId,
+              step
+            });
+          }
+        })
+      );
 
-      finalizeTemporaryActivityRun(activeRun.runId, 'completed', {
+      finalizeTemporaryActivityRun(activeRun.runId, streamClosed ? 'stopped' : 'completed', {
         thinkingSummary: result.thinkingSummary
       });
 
@@ -1529,7 +1560,20 @@ app.use((req, res, next) => {
         models: buildModelsListForUser(uid)
       });
     } catch (err) {
-      finalizeTemporaryActivityRun(activeRun.runId, 'error');
+      const aborted =
+        abortController.signal.aborted ||
+        (err instanceof Error && (err.name === 'AbortError' || /aborted/i.test(err.message)));
+      finalizeTemporaryActivityRun(activeRun.runId, aborted ? 'stopped' : 'error');
+      if (aborted) {
+        writeSseEvent('error', {
+          runId: activeRun.runId,
+          statusCode: 499,
+          title: 'Generation Stopped',
+          error: 'The request was cancelled before completion.',
+          hint: 'Send a new prompt when you are ready.'
+        });
+        return;
+      }
       console.error('[/api/chat/stream Error]:', redactSensitiveData(err));
       const appErr = normalizeToAppError(err);
       const serialized = appErr.toJSON(req.originalUrl || '/api/chat/stream');
@@ -1634,7 +1678,8 @@ app.use((req, res, next) => {
         argsPreview,
         argsHash,
         serverSignature,
-        expiresAtMs
+        expiresAtMs,
+        connectedProviders
       } = parsed.data;
 
       if (!enforceRateLimitBucket(req, res, 'tools', uid)) {
@@ -1767,6 +1812,19 @@ app.use((req, res, next) => {
         return;
       }
 
+      if (!isHitlConfirmableRisk(toolDef.risk)) {
+        sendCustomError(
+          req,
+          res,
+          createForbiddenError(
+            `Tool "${toolDef.name}" is not eligible for confirmation execution.`,
+            'FORBIDDEN_ACTION',
+            'Only write and destructive tools can be approved from a confirmation card.'
+          )
+        );
+        return;
+      }
+
       const validated = toolDef.zodSchema.safeParse(rawArgs);
       if (!validated.success) {
         sendCustomError(
@@ -1782,13 +1840,32 @@ app.use((req, res, next) => {
         typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
           ? authHeader.slice(7).trim()
           : null;
+      const connectorTokens = loadConnectorTokens(uid);
+      const enablement = evaluateConfirmConnectorEnablement({
+        connector: toolDef.connector,
+        connectedProviders: connectedProviders as ConnectorId[] | undefined,
+        googleAccessToken,
+        connectorTokens
+      });
+      if (!enablement.ok) {
+        sendCustomError(
+          req,
+          res,
+          createForbiddenError(
+            enablement.reason,
+            'FORBIDDEN_ACTION',
+            'Enable the required connector in Connections and retry the confirmation.'
+          )
+        );
+        return;
+      }
 
       const start = Date.now();
       const execResult = await toolDef.execute(validated.data, {
         uid,
         googleAccessToken,
-        connectorTokens: loadConnectorTokens(uid),
-        connectedProviders: [toolDef.connector]
+        connectorTokens,
+        connectedProviders: (connectedProviders as ConnectorId[] | undefined) || [toolDef.connector]
       });
       const durationMs = Date.now() - start;
 

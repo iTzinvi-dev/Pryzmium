@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import net from 'node:net';
 import path from 'path';
-import { getEncryptionKey } from './crypto.ts';
+import { getSessionHmacKey } from './crypto.ts';
 
 const GOOGLE_SECURETOKEN_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
@@ -562,7 +562,7 @@ export function createServerSessionToken(params: {
 
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', getEncryptionKey())
+    .createHmac('sha256', getSessionHmacKey())
     .update(`vkt1.${payloadB64}`, 'utf8')
     .digest('hex');
 
@@ -585,7 +585,7 @@ function verifyServerSessionToken(
   }
 
   const expectedSig = crypto
-    .createHmac('sha256', getEncryptionKey())
+    .createHmac('sha256', getSessionHmacKey())
     .update(`vkt1.${payloadB64}`, 'utf8')
     .digest('hex');
 

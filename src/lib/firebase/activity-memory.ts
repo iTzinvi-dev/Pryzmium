@@ -34,6 +34,14 @@ const ENABLE_DIRECT_FIRESTORE_ACTIVITY_SUBCOLLECTION =
 let firestoreActivityWritesDisabled = !ENABLE_DIRECT_FIRESTORE_ACTIVITY_SUBCOLLECTION;
 const createdFirestoreRunIds = new Set<string>();
 const finalizedFirestoreRunIds = new Set<string>();
+const MAX_TRACKED_FIRESTORE_RUN_IDS = 200;
+
+function rememberBoundedRunId(target: Set<string>, runKey: string): void {
+  target.add(runKey);
+  if (target.size <= MAX_TRACKED_FIRESTORE_RUN_IDS) return;
+  const oldest = target.values().next().value;
+  if (oldest) target.delete(oldest);
+}
 const runWriteQueues = new Map<string, Promise<boolean>>();
 
 function isSafeDocId(id: string): boolean {
@@ -302,11 +310,11 @@ export async function syncTemporaryActivityRunToFirebase(params: {
             createdAt: serverTimestamp(),
             ...mutableFields
           });
-          createdFirestoreRunIds.add(runKey);
+          rememberBoundedRunId(createdFirestoreRunIds, runKey);
         }
 
         if (boundedRun.status !== 'running') {
-          finalizedFirestoreRunIds.add(runKey);
+          rememberBoundedRunId(finalizedFirestoreRunIds, runKey);
         }
         return true;
       } catch (err) {
@@ -428,9 +436,9 @@ export function subscribeChatTemporaryActivityRuns(params: {
             data.status === 'stopped'
               ? data.status
               : 'completed';
-          createdFirestoreRunIds.add(snapRunKey);
+          rememberBoundedRunId(createdFirestoreRunIds, snapRunKey);
           if (snapStatus !== 'running') {
-            finalizedFirestoreRunIds.add(snapRunKey);
+            rememberBoundedRunId(finalizedFirestoreRunIds, snapRunKey);
           }
           remoteRuns.push({
             runId: snapRunId,

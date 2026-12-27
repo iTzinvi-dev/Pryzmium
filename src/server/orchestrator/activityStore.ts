@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import type { AgentActivityRunDoc, AgentActivityStep } from '../../types/agent.ts';
 
 const MAX_STORED_RUNS = 250;
-const TEMPORARY_RUN_TTL_MS = 15 * 60 * 1000;
+const TEMPORARY_RUN_TTL_MS = 30 * 60 * 1000;
 const MAX_STEPS_PER_RUN = 32;
 
 const liveRunsStore = new Map<string, AgentActivityRunDoc>();

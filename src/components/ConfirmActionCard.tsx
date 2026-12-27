@@ -157,7 +157,7 @@ export function ConfirmActionCard({ action, onDecision }: ConfirmActionCardProps
               type="button"
               disabled={submitting !== null}
               onClick={() => handleAction('reject')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3.5 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="inline-flex h-11 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3.5 text-xs font-medium theme-text-primary whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>{submitting === 'reject' ? 'Rejecting…' : 'Reject'}</span>
@@ -166,7 +166,7 @@ export function ConfirmActionCard({ action, onDecision }: ConfirmActionCardProps
               type="button"
               disabled={submitting !== null}
               onClick={() => handleAction('approve')}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-50 ${
+              className={`inline-flex h-11 items-center gap-1.5 rounded-lg px-4 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-50 ${
                 isDestructive ? 'theme-btn-danger' : 'theme-btn-primary'
               }`}
             >

@@ -79,6 +79,7 @@ import { CookieConsentBanner } from './components/legal/CookieConsentBanner.jsx'
 import { LegalHub } from './components/legal/LegalHub.jsx';
 import { LegalSecurityModal, LegalTabId } from './components/LegalSecurityModal.tsx';
 import { ModelSelectorModal } from './components/ModelSelectorModal.tsx';
+import { OtpVerificationPanel } from './components/OtpVerificationPanel.tsx';
 import { PryzmiumLogo } from './components/PryzmiumLogo.tsx';
 import { useLegalStore } from './store/useLegalStore.js';
 import {
@@ -107,11 +108,13 @@ import {
   logoutUser,
   OperationType,
   recordLegalConsentAccepted,
+  requestEmailOtp,
   revokeGoogleAccessAndDisconnect,
   setConnectorEnabled,
   SignInRateLimitStatus,
   syncAccountLegalConsent,
   updateWorkspaceUsername,
+  verifyEmailOtp,
   WorkspaceUser
 } from './lib/firebase/client.ts';
 import {
@@ -1756,6 +1759,9 @@ export default function App() {
   const [authPolicyInitialTab, setAuthPolicyInitialTab] = useState<LegalTabId>('privacy');
 
   const [needsConsentGate, setNeedsConsentGate] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpSubmitting, setOtpSubmitting] = useState(false);
+  const [otpResendAtMs, setOtpResendAtMs] = useState(0);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [reportIssueModalOpen, setReportIssueModalOpen] = useState(false);
   const [issueCategory, setIssueCategory] = useState<'bug' | 'ui' | 'connector' | 'other'>('bug');
@@ -2107,7 +2113,7 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid || !user.emailVerified) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -2180,7 +2186,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !user.emailVerified) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -2206,7 +2212,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [user?.uid]);
+  }, [user?.uid, user?.emailVerified]);
 
   useEffect(() => {
     const unsubscribe = initAuth(async (workspaceUser, token) => {
@@ -2223,6 +2229,12 @@ export default function App() {
         setPendingActionsMap({});
         setAuditLogs([]);
         setActiveChatId(null);
+        setNeedsConsentGate(false);
+        return;
+      }
+
+      if (!workspaceUser.emailVerified) {
+        setProfileReady(false);
         setNeedsConsentGate(false);
         return;
       }
@@ -2297,6 +2309,74 @@ export default function App() {
 
     return () => unsubscribe();
   }, [evaluateAccountConsent]);
+
+  useEffect(() => {
+    if (!user || user.emailVerified) return;
+    if (!user.email) return;
+    if (otpResendAtMs > Date.now()) return;
+    void requestEmailOtp(user.email)
+      .then((otp) => {
+        setOtpResendAtMs(Date.now() + otp.cooldownSec * 1000);
+        if (!otp.rateLimited) setOtpError(null);
+      })
+      .catch((err) => {
+        setOtpError(err instanceof Error ? err.message : 'Unable to send a verification code.');
+      });
+  }, [user?.uid, user?.email, user?.emailVerified]);
+
+  useEffect(() => {
+    if (!user?.emailVerified || profileReady) return;
+    void evaluateAccountConsent(user);
+    if (user.isServerSession) {
+      const localData = loadLocalVault(user);
+      setProfile(localData.profile);
+      setChats(localData.chats);
+      const initialChatId = localData.chats[0]?.chatId || null;
+      setActiveChatId(initialChatId);
+      setMessages(initialChatId ? localData.messagesByChat[initialChatId] || [] : []);
+      setPendingActionsMap(localData.pendingActions);
+      setAuditLogs(localData.auditLogs);
+      setProfileReady(true);
+      return;
+    }
+
+    void (async () => {
+      const userPath = `users/${user.uid}`;
+      try {
+        const userRef = doc(db, 'users', user.uid);
+        const snap = await getDoc(userRef);
+        const today = getTodayUtcString();
+        if (!snap.exists()) {
+          const safeEmail = (user.email || 'user@example.com').trim().slice(0, 254);
+          const safeName = (user.displayName || safeEmail.split('@')[0] || 'Workspace Operator')
+            .trim()
+            .slice(0, 120);
+          await setDoc(userRef, {
+            uid: user.uid,
+            email: safeEmail.length >= 3 ? safeEmail : 'user@example.com',
+            displayName: safeName.length >= 1 ? safeName : 'Workspace Operator',
+            plan: 'free',
+            dailyRequestsCount: 0,
+            dailyTokensUsed: 0,
+            lastResetDate: today,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, userPath);
+        const localData = loadLocalVault(user);
+        setProfile(localData.profile);
+        setChats(localData.chats);
+        setActiveChatId(localData.chats[0]?.chatId || null);
+        setMessages(localData.messagesByChat[localData.chats[0]?.chatId || ''] || []);
+        setPendingActionsMap(localData.pendingActions);
+        setAuditLogs(localData.auditLogs);
+      } finally {
+        setProfileReady(true);
+      }
+    })();
+  }, [user, profileReady, evaluateAccountConsent]);
 
   useEffect(() => {
     if (!user || !profileReady || user.isServerSession) return;
@@ -2434,6 +2514,7 @@ export default function App() {
       }
 
       void (async () => {
+        if (!user.emailVerified) return;
         try {
           const idToken = await getFirebaseIdToken();
           const headers: Record<string, string> = {};
@@ -2844,7 +2925,7 @@ export default function App() {
         setUser(res.user);
         setConnectedProviders(res.connectedProviders);
         setNeedsConsentGate(false);
-        if (res.user.isServerSession) {
+        if (res.user.emailVerified && res.user.isServerSession) {
           const localData = loadLocalVault(res.user);
           setProfile(localData.profile);
           setChats(localData.chats);
@@ -2859,7 +2940,7 @@ export default function App() {
         setUser(res.user);
         setConnectedProviders(res.connectedProviders);
         setNeedsConsentGate(false);
-        if (res.user.isServerSession) {
+        if (res.user.emailVerified && res.user.isServerSession) {
           const localData = loadLocalVault(res.user);
           setProfile(localData.profile);
           setChats(localData.chats);
@@ -4823,6 +4904,68 @@ export default function App() {
         <p className="font-mono text-xs theme-text-secondary">
           Initializing Pryzmium Workspace…
         </p>
+      </div>
+    );
+  }
+
+  if (user && !user.emailVerified) {
+    return (
+      <div className="min-h-[100dvh] w-full theme-canvas flex flex-col justify-between overflow-y-auto overflow-x-hidden">
+        <header className="relative z-10 w-full border-b theme-border theme-surface px-4 sm:px-8 h-14 flex items-center">
+          <div className="w-full max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <PryzmiumLogo />
+          </div>
+        </header>
+        <main className="relative z-10 w-full flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
+          <section
+            aria-labelledby="otp-heading"
+            className="w-full max-w-[440px] mx-auto my-auto theme-surface border theme-border rounded-2xl overflow-hidden animate-view-enter shadow-[var(--surface-shadow)]"
+          >
+            <div className="p-6">
+              <OtpVerificationPanel
+                email={user.email || emailInput}
+                error={otpError}
+                submitting={otpSubmitting}
+                resendAvailableAtMs={otpResendAtMs}
+                onSubmit={async (code) => {
+                  setOtpSubmitting(true);
+                  setOtpError(null);
+                  try {
+                    const verifiedUser = await verifyEmailOtp(user.email || emailInput, code);
+                    recordLegalConsentAccepted(verifiedUser.uid, verifiedUser.email);
+                    setUser(verifiedUser);
+                  } catch (err) {
+                    setOtpError(err instanceof Error ? err.message : 'The verification code is incorrect.');
+                  } finally {
+                    setOtpSubmitting(false);
+                  }
+                }}
+                onResend={async () => {
+                  setOtpSubmitting(true);
+                  setOtpError(null);
+                  try {
+                    const otp = await requestEmailOtp(user.email || emailInput);
+                    setOtpResendAtMs(Date.now() + otp.cooldownSec * 1000);
+                    if (otp.rateLimited) {
+                      setOtpError('A verification code was sent recently. Wait for the countdown to finish.');
+                    }
+                  } catch (err) {
+                    setOtpError(err instanceof Error ? err.message : 'Unable to resend the verification code.');
+                  } finally {
+                    setOtpSubmitting(false);
+                  }
+                }}
+                onChangeEmail={async () => {
+                  await logoutUser();
+                  setUser(null);
+                  setOtpError(null);
+                  setPasswordInput('');
+                  setConfirmPasswordInput('');
+                }}
+              />
+            </div>
+          </section>
+        </main>
       </div>
     );
   }

@@ -65,6 +65,10 @@ export function getSessionHmacKey(): Buffer {
   return deriveSubkey('pryzmium/session-hmac-sha256/v1');
 }
 
+export function getOtpHmacKey(): Buffer {
+  return deriveSubkey('pryzmium/otp-hmac-sha256/v1');
+}
+
 export interface EncryptedPayload {
   ciphertext: string;
   iv: string;

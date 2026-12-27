@@ -13,7 +13,11 @@ function verifyDirtyDozenAssertions() {
     },
     {
       name: '2. Email verification enforced on owner helper',
-      pass: rules.includes('request.auth.token.email_verified == true')
+      pass:
+        rules.includes('request.auth.token.email_verified == true') &&
+        /function isVerifiedOwner\(userId\) \{\s*return isSignedIn\(\)\s*&& request\.auth\.uid == userId\s*&& request\.auth\.token\.email_verified == true;/.test(
+          rules
+        )
     },
     {
       name: '3. Connections vault strictly blocks client read and write',

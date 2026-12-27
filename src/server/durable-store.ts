@@ -1,4 +1,5 @@
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { BACKEND_FIREBASE_PROJECT_ID, BACKEND_FIRESTORE_DATABASE_ID } from '../lib/security/auth-verify.ts';
 import type { EncryptedPayload } from '../lib/security/crypto.ts';
@@ -36,6 +37,22 @@ export interface DurableAuthAccount {
   passwordSalt: string;
   passwordHash: string;
   createdAt: string;
+  emailVerified?: boolean;
+}
+
+export interface DurableOtpRecord {
+  email: string;
+  uid: string;
+  codeHash: string;
+  expiresAtMs: number;
+  attempts: number;
+  createdAtMs: number;
+  lastSentAtMs: number;
+}
+
+export interface DurableOtpRateRecord {
+  timestamps: number[];
+  lastSentAtMs: number;
 }
 
 export interface DurableShareSnapshot {
@@ -75,6 +92,8 @@ const memoryConsentUids = new Set<string>();
 const memoryConsentEmails = new Set<string>();
 const memoryShares = new Map<string, DurableShareSnapshot>();
 const memoryQuotas = new Map<string, DurableQuotaRecord>();
+const memoryOtps = new Map<string, DurableOtpRecord>();
+const memoryOtpRates = new Map<string, DurableOtpRateRecord>();
 
 let cachedDb: Firestore | null | undefined;
 
@@ -126,6 +145,13 @@ export function assertDurableStoreReady(): void {
       'Durable Firestore storage is required in production. Set FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY, or FIREBASE_SERVICE_ACCOUNT_JSON.'
     );
   }
+}
+
+export function getAdminAuth(): Auth | null {
+  const db = getDb();
+  if (!db) return null;
+  const app = getApps()[0];
+  return app ? getAuth(app) : null;
 }
 
 function getDb(): Firestore | null {
@@ -440,6 +466,117 @@ export async function saveQuota(uid: string, record: DurableQuotaRecord): Promis
   await db.collection('serverState').doc('quotas').collection('items').doc(uid).set(record);
 }
 
+function otpDocId(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export async function saveOtpRecord(record: DurableOtpRecord): Promise<void> {
+  assertDurableStoreReady();
+  const db = getDb();
+  const key = otpDocId(record.email);
+  if (!db) {
+    memoryOtps.set(key, { ...record, email: key });
+    return;
+  }
+  await db.collection('serverState').doc('otpCodes').collection('items').doc(key).set({
+    ...record,
+    email: key
+  });
+}
+
+export async function loadOtpRecord(email: string): Promise<DurableOtpRecord | null> {
+  assertDurableStoreReady();
+  const db = getDb();
+  const key = otpDocId(email);
+  if (!db) return memoryOtps.get(key) || null;
+  const snap = await db.collection('serverState').doc('otpCodes').collection('items').doc(key).get();
+  return snap.exists ? (snap.data() as DurableOtpRecord) : null;
+}
+
+export async function deleteOtpRecord(email: string): Promise<void> {
+  assertDurableStoreReady();
+  const db = getDb();
+  const key = otpDocId(email);
+  if (!db) {
+    memoryOtps.delete(key);
+    return;
+  }
+  await db.collection('serverState').doc('otpCodes').collection('items').doc(key).delete();
+}
+
+export async function consumeOtpVerification(params: {
+  email: string;
+  codeHash: string;
+  nowMs: number;
+  maxAttempts: number;
+  hashesMatch: (expected: string, actual: string) => boolean;
+}): Promise<'ok' | 'missing' | 'expired' | 'locked' | 'mismatch'> {
+  assertDurableStoreReady();
+  const db = getDb();
+  const key = otpDocId(params.email);
+
+  const evaluate = (record: DurableOtpRecord | null): {
+    result: 'ok' | 'missing' | 'expired' | 'locked' | 'mismatch';
+    next: DurableOtpRecord | null;
+    remove: boolean;
+  } => {
+    if (!record) return { result: 'missing', next: null, remove: false };
+    if (record.expiresAtMs <= params.nowMs) return { result: 'expired', next: null, remove: true };
+    if (record.attempts >= params.maxAttempts) return { result: 'locked', next: null, remove: true };
+    if (!params.hashesMatch(record.codeHash, params.codeHash)) {
+      const attempts = record.attempts + 1;
+      if (attempts >= params.maxAttempts) {
+        return { result: 'locked', next: null, remove: true };
+      }
+      return { result: 'mismatch', next: { ...record, attempts }, remove: false };
+    }
+    return { result: 'ok', next: null, remove: true };
+  };
+
+  if (!db) {
+    const outcome = evaluate(memoryOtps.get(key) || null);
+    if (outcome.remove) memoryOtps.delete(key);
+    else if (outcome.next) memoryOtps.set(key, outcome.next);
+    return outcome.result;
+  }
+
+  const ref = db.collection('serverState').doc('otpCodes').collection('items').doc(key);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const outcome = evaluate(snap.exists ? (snap.data() as DurableOtpRecord) : null);
+    if (outcome.remove) tx.delete(ref);
+    else if (outcome.next) tx.set(ref, outcome.next);
+    return outcome.result;
+  });
+}
+
+export async function loadOtpRate(key: string): Promise<DurableOtpRateRecord | null> {
+  assertDurableStoreReady();
+  const db = getDb();
+  if (!db) return memoryOtpRates.get(key) || null;
+  const snap = await db.collection('serverState').doc('otpRates').collection('items').doc(key).get();
+  return snap.exists ? (snap.data() as DurableOtpRateRecord) : null;
+}
+
+export async function saveOtpRate(key: string, record: DurableOtpRateRecord): Promise<void> {
+  assertDurableStoreReady();
+  const db = getDb();
+  if (!db) {
+    memoryOtpRates.set(key, record);
+    return;
+  }
+  await db.collection('serverState').doc('otpRates').collection('items').doc(key).set(record);
+}
+
+export async function markAuthAccountVerified(email: string): Promise<DurableAuthAccount | null> {
+  assertDurableStoreReady();
+  const account = await loadAuthAccount(email);
+  if (!account) return null;
+  const next = { ...account, emailVerified: true };
+  await saveAuthAccount(next);
+  return next;
+}
+
 export function resetDurableStoreForTest(): void {
   memoryPending.clear();
   memoryNonces.clear();
@@ -450,6 +587,8 @@ export function resetDurableStoreForTest(): void {
   memoryConsentEmails.clear();
   memoryShares.clear();
   memoryQuotas.clear();
+  memoryOtps.clear();
+  memoryOtpRates.clear();
   cachedDb = undefined;
 }
 

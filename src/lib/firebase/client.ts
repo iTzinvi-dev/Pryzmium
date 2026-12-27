@@ -459,6 +459,12 @@ export function recordLegalConsentAccepted(uid?: string, email?: string | null):
     void 0;
   }
 
+  const firebaseVerified = Boolean(auth?.currentUser?.emailVerified);
+  const serverVerified = Boolean(cachedServerUser?.emailVerified);
+  if (!firebaseVerified && !serverVerified) {
+    return;
+  }
+
   void (async () => {
     try {
       const idToken = await getFirebaseIdToken();
@@ -815,6 +821,65 @@ export async function emailPasswordSignUp(
   } finally {
     isSigningIn = false;
   }
+}
+
+export async function requestEmailOtp(
+  email: string
+): Promise<{ cooldownSec: number; alreadyVerified?: boolean; rateLimited?: boolean }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const idToken = await getFirebaseIdToken();
+  if (idToken) headers['X-Firebase-Id-Token'] = idToken;
+  const res = await fetch('/api/auth/otp/request', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify({ email: email.trim().toLowerCase() })
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    hint?: string;
+    cooldownSec?: number;
+    retryAfterSec?: number;
+    alreadyVerified?: boolean;
+  };
+  if (res.status === 429) {
+    return {
+      cooldownSec: Number(data.retryAfterSec || data.cooldownSec || 60),
+      rateLimited: true
+    };
+  }
+  if (!res.ok) {
+    throw new Error(data.error || data.hint || 'Unable to send a verification code.');
+  }
+  return { cooldownSec: Number(data.cooldownSec || 60), alreadyVerified: Boolean(data.alreadyVerified) };
+}
+
+export async function verifyEmailOtp(email: string, code: string): Promise<WorkspaceUser> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const idToken = await getFirebaseIdToken();
+  if (idToken) headers['X-Firebase-Id-Token'] = idToken;
+  const res = await fetch('/api/auth/otp/verify', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() })
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; hint?: string };
+  if (!res.ok) {
+    throw new Error(data.error || data.hint || 'The verification code is incorrect.');
+  }
+
+  if (auth?.currentUser) {
+    await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
+    return toWorkspaceUser(auth.currentUser);
+  }
+
+  const restored = await restoreServerSession();
+  if (!restored) {
+    throw new Error('Email verified, but the session could not be refreshed. Sign in again.');
+  }
+  return restored;
 }
 
 export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {

@@ -443,12 +443,14 @@ interface DecodedFirebaseJwtPayload {
   iat?: number;
   auth_time?: number;
   email?: string;
+  email_verified?: boolean;
 }
 
 export interface ServerSessionPayload {
   uid: string;
   email: string;
   displayName: string;
+  emailVerified?: boolean;
   projectId: string;
   originHost?: string;
   uaHash?: string;
@@ -461,6 +463,7 @@ export interface TokenVerificationResult {
   uid?: string;
   email?: string;
   displayName?: string;
+  emailVerified?: boolean;
   reason?: string;
 }
 
@@ -536,6 +539,7 @@ export function createServerSessionToken(params: {
   uid: string;
   email: string;
   displayName: string;
+  emailVerified?: boolean;
   ttlSeconds?: number;
   originHost?: string;
   userAgent?: string;
@@ -553,6 +557,7 @@ export function createServerSessionToken(params: {
     uid: params.uid.trim(),
     email: params.email.trim().toLowerCase(),
     displayName: params.displayName.trim(),
+    emailVerified: params.emailVerified === true,
     projectId: resolveExpectedFirebaseProjectId(),
     ...(normalizedOriginHost ? { originHost: normalizedOriginHost } : {}),
     ...(uaHash ? { uaHash } : {}),
@@ -653,6 +658,7 @@ function verifyServerSessionToken(
     valid: true,
     uid: tokenUid,
     email: tokenEmail || undefined,
+    emailVerified: payload.emailVerified === true,
     ...(tokenDisplayName ? { displayName: tokenDisplayName } : {})
   };
 }
@@ -757,7 +763,8 @@ async function verifyFirebaseJwtToken(
   return {
     valid: true,
     uid: subClaim,
-    email: tokenEmail || undefined
+    email: tokenEmail || undefined,
+    emailVerified: payload.email_verified === true
   };
 }
 

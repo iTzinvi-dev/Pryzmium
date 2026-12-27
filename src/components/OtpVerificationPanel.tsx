@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { applyOtpDigits, extractOtpDigits, OTP_LENGTH } from '../lib/otp-input.ts';
 
 interface OtpVerificationPanelProps {
   email: string;
@@ -22,8 +23,14 @@ export function OtpVerificationPanel({
   const [digits, setDigits] = useState(['', '', '', '', '', '']);
   const [nowMs, setNowMs] = useState(Date.now());
   const inputsRef = useRef<Array<HTMLInputElement | null>>([]);
+  const submittedCodeRef = useRef<string | null>(null);
+  const submittingRef = useRef(submitting);
+  const onSubmitRef = useRef(onSubmit);
   const code = digits.join('');
   const remainingSec = Math.max(0, Math.ceil((resendAvailableAtMs - nowMs) / 1000));
+
+  submittingRef.current = submitting;
+  onSubmitRef.current = onSubmit;
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 250);
@@ -34,26 +41,62 @@ export function OtpVerificationPanel({
     inputsRef.current[0]?.focus();
   }, []);
 
-  const canSubmit = useMemo(() => code.length === 6 && !submitting, [code.length, submitting]);
+  const canSubmit = useMemo(() => code.length === OTP_LENGTH && !submitting, [code.length, submitting]);
 
-  const applyCode = (raw: string) => {
-    const next = raw.replace(/\D/g, '').slice(0, 6).split('');
-    const filled = Array.from({ length: 6 }, (_, index) => next[index] || '');
-    setDigits(filled);
-    const focusIndex = Math.min(next.length, 5);
-    inputsRef.current[focusIndex]?.focus();
+  const focusBox = (index: number) => {
+    inputsRef.current[index]?.focus();
+    inputsRef.current[index]?.select();
   };
+
+  const commitDigits = (next: string[], focusIndex: number) => {
+    setDigits(next);
+    focusBox(focusIndex);
+  };
+
+  const applyIncomingCode = (startIndex: number, raw: string) => {
+    const incoming = extractOtpDigits(raw);
+    if (!incoming) {
+      const next = [...digits];
+      next[startIndex] = '';
+      setDigits(next);
+      return;
+    }
+    if (incoming.length === 1) {
+      const next = [...digits];
+      next[startIndex] = incoming;
+      setDigits(next);
+      if (startIndex < OTP_LENGTH - 1) focusBox(startIndex + 1);
+      return;
+    }
+    const applied = applyOtpDigits(digits, startIndex, incoming);
+    commitDigits(applied.digits, applied.focusIndex);
+  };
+
+  const submitCode = async (nextCode: string, source: 'auto' | 'manual') => {
+    if (nextCode.length !== OTP_LENGTH || submittingRef.current) return;
+    if (source === 'auto' && submittedCodeRef.current === nextCode) return;
+    submittedCodeRef.current = nextCode;
+    await onSubmitRef.current(nextCode);
+  };
+
+  useEffect(() => {
+    if (code.length < OTP_LENGTH) {
+      submittedCodeRef.current = null;
+      return;
+    }
+    void submitCode(code, 'auto');
+  }, [code]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSubmit) return;
-    await onSubmit(code);
+    await submitCode(code, 'manual');
   };
 
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4">
       <div className="space-y-1">
-        <h2 className="font-display text-xl font-semibold tracking-[-0.03em] theme-text-primary">
+        <h2 id="otp-heading" className="font-display text-xl font-semibold tracking-[-0.03em] theme-text-primary">
           Verify your email
         </h2>
         <p className="text-xs theme-text-secondary leading-relaxed">
@@ -83,24 +126,17 @@ export function OtpVerificationPanel({
               type="text"
               inputMode="numeric"
               autoComplete={index === 0 ? 'one-time-code' : 'off'}
+              autoCorrect="off"
               spellCheck={false}
-              maxLength={1}
+              maxLength={OTP_LENGTH}
               aria-label={`Digit ${index + 1} of 6`}
               value={digit}
               onPaste={(event) => {
                 event.preventDefault();
-                applyCode(event.clipboardData.getData('text'));
+                applyIncomingCode(index, event.clipboardData.getData('text'));
               }}
               onChange={(event) => {
-                const value = event.target.value.replace(/\D/g, '');
-                if (value.length > 1) {
-                  applyCode(value);
-                  return;
-                }
-                const next = [...digits];
-                next[index] = value.slice(-1);
-                setDigits(next);
-                if (value && index < 5) inputsRef.current[index + 1]?.focus();
+                applyIncomingCode(index, event.target.value);
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Backspace' && !digits[index] && index > 0) {

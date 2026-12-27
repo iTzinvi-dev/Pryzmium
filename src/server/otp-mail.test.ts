@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sendOtpEmail } from './otp-mail.ts';
+import { buildOtpEmail, sendOtpEmail } from './otp-mail.ts';
+
+test('OTP email puts the code in the subject and at the top of text and HTML', () => {
+  const email = buildOtpEmail('482913');
+  assert.equal(email.subject, 'Your Pryzmium verification code: 482913');
+  assert.equal(email.text.startsWith('Your Pryzmium verification code is 482913. It expires in 10 minutes.'), true);
+  assert.match(email.html, /Your Pryzmium verification code is 482913\. It expires in 10 minutes\./);
+  assert.match(email.html, /4 8 2 9 1 3/);
+  assert.match(email.html, /pryzmium\.tech/);
+});
 
 test('Resend failures log a sanitized status and error code', async () => {
   const previousKey = process.env.RESEND_API_KEY;

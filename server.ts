@@ -1006,11 +1006,30 @@ app.use((req, res, next) => {
     const now = Date.now();
     const ipKey = `ip:${extractClientIp(req)}`;
     const emailKey = `email:${email}`;
-    const [emailRate, ipRate, existingOtp] = await Promise.all([
-      loadOtpRate(emailKey),
-      loadOtpRate(ipKey),
-      loadOtpRecord(email)
-    ]);
+    let emailRate: Awaited<ReturnType<typeof loadOtpRate>>;
+    let ipRate: Awaited<ReturnType<typeof loadOtpRate>>;
+    let existingOtp: Awaited<ReturnType<typeof loadOtpRecord>>;
+    try {
+      [emailRate, ipRate, existingOtp] = await Promise.all([
+        loadOtpRate(emailKey),
+        loadOtpRate(ipKey),
+        loadOtpRecord(email)
+      ]);
+    } catch (err) {
+      console.error('[otp] Failed to load verification state.', err instanceof Error ? err.message : 'unknown error');
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'INTERNAL_SERVER_ERROR',
+          statusCode: 503,
+          title: 'Verification unavailable',
+          message: 'Unable to start email verification right now.',
+          hint: 'Retry in a minute. If this continues, contact support.'
+        })
+      );
+      return;
+    }
 
     const emailTimestamps = (emailRate?.timestamps || []).filter((ts) => now - ts < OTP_EMAIL_WINDOW_MS);
     const ipTimestamps = (ipRate?.timestamps || []).filter((ts) => now - ts < OTP_IP_WINDOW_MS);
@@ -1046,21 +1065,38 @@ app.use((req, res, next) => {
     }
 
     const code = generateOtpCode();
-    await saveOtpRecord({
-      email,
-      uid: verified.uid,
-      codeHash: hashOtpCode(email, code),
-      expiresAtMs: now + OTP_TTL_MS,
-      attempts: 0,
-      createdAtMs: now,
-      lastSentAtMs: now
-    });
-    await saveOtpRate(emailKey, { timestamps: [...emailTimestamps, now], lastSentAtMs: now });
-    await saveOtpRate(ipKey, { timestamps: [...ipTimestamps, now], lastSentAtMs: now });
+    try {
+      await saveOtpRecord({
+        email,
+        uid: verified.uid,
+        codeHash: hashOtpCode(email, code),
+        expiresAtMs: now + OTP_TTL_MS,
+        attempts: 0,
+        createdAtMs: now,
+        lastSentAtMs: now
+      });
+      await saveOtpRate(emailKey, { timestamps: [...emailTimestamps, now], lastSentAtMs: now });
+      await saveOtpRate(ipKey, { timestamps: [...ipTimestamps, now], lastSentAtMs: now });
+    } catch (err) {
+      console.error('[otp] Failed to persist verification state.', err instanceof Error ? err.message : 'unknown error');
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'INTERNAL_SERVER_ERROR',
+          statusCode: 503,
+          title: 'Verification unavailable',
+          message: 'Unable to start email verification right now.',
+          hint: 'Retry in a minute. If this continues, contact support.'
+        })
+      );
+      return;
+    }
 
     try {
       await sendOtpEmail({ to: email, code });
     } catch (err) {
+      console.error('[otp] Verification email send failed.', err instanceof Error ? err.message : 'unknown error');
       sendCustomError(
         req,
         res,

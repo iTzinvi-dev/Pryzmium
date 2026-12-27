@@ -102,6 +102,79 @@ export function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
 }
 
+function escapeJsonStringNewlines(text: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (const char of text) {
+    if (inString && (char === '\n' || char === '\r')) {
+      out += char === '\n' ? '\\n' : '\\r';
+      escaped = false;
+      continue;
+    }
+    out += char;
+    if (!inString) {
+      if (char === '"') inString = true;
+      continue;
+    }
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (char === '"') inString = false;
+  }
+  return out;
+}
+
+export function parseFirebaseServiceAccountJson(raw: string): {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
+} | null {
+  const text = raw.trim();
+  if (!text) return null;
+
+  const candidates = [text];
+  if (
+    (text.startsWith('"') && text.endsWith('"')) ||
+    (text.startsWith("'") && text.endsWith("'"))
+  ) {
+    candidates.push(text.slice(1, -1).trim());
+  }
+  if (text.includes('\n')) {
+    candidates.push(escapeJsonStringNewlines(text));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      let parsed: unknown = JSON.parse(candidate);
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed);
+      }
+      if (!parsed || typeof parsed !== 'object') continue;
+      const account = parsed as {
+        project_id?: string;
+        client_email?: string;
+        private_key?: string;
+      };
+      if (account.project_id && account.client_email && account.private_key) {
+        return {
+          projectId: account.project_id,
+          clientEmail: account.client_email,
+          privateKey: account.private_key.replace(/\\n/g, '\n')
+        };
+      }
+    } catch {
+      // Try the next normalized form, then fall back to split env vars.
+    }
+  }
+  return null;
+}
+
 function readServiceAccount(): {
   projectId: string;
   clientEmail: string;
@@ -109,22 +182,9 @@ function readServiceAccount(): {
 } | null {
   const jsonRaw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
   if (jsonRaw) {
-    try {
-      const parsed = JSON.parse(jsonRaw) as {
-        project_id?: string;
-        client_email?: string;
-        private_key?: string;
-      };
-      if (parsed.project_id && parsed.client_email && parsed.private_key) {
-        return {
-          projectId: parsed.project_id,
-          clientEmail: parsed.client_email,
-          privateKey: parsed.private_key.replace(/\\n/g, '\n')
-        };
-      }
-    } catch {
-      return null;
-    }
+    const fromJson = parseFirebaseServiceAccountJson(jsonRaw);
+    if (fromJson) return fromJson;
+    console.error('[durable-store] FIREBASE_SERVICE_ACCOUNT_JSON did not parse into a service account.');
   }
 
   const projectId = (process.env.FIREBASE_PROJECT_ID || BACKEND_FIREBASE_PROJECT_ID || '').trim();
@@ -176,6 +236,7 @@ function getDb(): Firestore | null {
 
   const databaseId = (process.env.FIRESTORE_DATABASE_ID || BACKEND_FIRESTORE_DATABASE_ID || '').trim();
   cachedDb = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+  console.info(`[durable-store] Using Firestore database ${databaseId || '(default)'}.`);
   return cachedDb;
 }
 

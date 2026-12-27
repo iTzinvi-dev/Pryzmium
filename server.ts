@@ -148,6 +148,7 @@ interface ServerAuthAccount {
   passwordHash: string;
   createdAt: string;
   emailVerified?: boolean;
+  otpVerified?: boolean;
 }
 
 const serverAuthAccountsByEmail = new Map<string, ServerAuthAccount>();
@@ -682,7 +683,7 @@ app.use('/api', async (req, res, next) => {
     cookieHeader: req.headers.cookie,
     requestContext: buildRequestSecurityContext(req)
   });
-  if (verified.valid && verified.emailVerified !== true) {
+  if (verified.valid && (verified.emailVerified !== true || verified.otpVerified !== true)) {
     sendCustomError(
       req,
       res,
@@ -842,7 +843,8 @@ app.use((req, res, next) => {
       passwordSalt: salt,
       passwordHash: hash,
       createdAt: new Date().toISOString(),
-      emailVerified: false
+      emailVerified: false,
+      otpVerified: false
     };
 
     serverAuthAccountsByEmail.set(normalizedEmail, account);
@@ -857,6 +859,7 @@ app.use((req, res, next) => {
       email: normalizedEmail,
       displayName,
       emailVerified: false,
+      otpVerified: false,
       originHost: resolveRequestHost(req),
       userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
     });
@@ -875,6 +878,7 @@ app.use((req, res, next) => {
         email: normalizedEmail,
         displayName,
         emailVerified: false,
+        otpVerified: false,
         isServerSession: true
       }
     });
@@ -929,6 +933,7 @@ app.use((req, res, next) => {
       email: existing.email,
       displayName: existing.displayName,
       emailVerified: existing.emailVerified === true,
+      otpVerified: existing.otpVerified === true,
       originHost: resolveRequestHost(req),
       userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
     });
@@ -948,6 +953,7 @@ app.use((req, res, next) => {
         email: existing.email,
         displayName: existing.displayName,
         emailVerified: existing.emailVerified === true,
+        otpVerified: existing.otpVerified === true,
         isServerSession: true
       }
     });
@@ -977,7 +983,7 @@ app.use((req, res, next) => {
       sendCustomError(req, res, createForbiddenError('Verification codes can only be requested for the signed-in email.'));
       return;
     }
-    if (verified.emailVerified === true) {
+    if (verified.emailVerified === true && verified.otpVerified === true) {
       res.json({ ok: true, alreadyVerified: true, cooldownSec: 0 });
       return;
     }
@@ -1130,6 +1136,11 @@ app.use((req, res, next) => {
     const adminAuth = getAdminAuth();
     if (adminAuth && !verified.uid.startsWith('usr_')) {
       await adminAuth.updateUser(verified.uid, { emailVerified: true });
+      const firebaseUser = await adminAuth.getUser(verified.uid);
+      await adminAuth.setCustomUserClaims(verified.uid, {
+        ...(firebaseUser.customClaims || {}),
+        otpVerified: true
+      });
     }
 
     const account =
@@ -1138,6 +1149,7 @@ app.use((req, res, next) => {
       null;
     if (account) {
       account.emailVerified = true;
+      account.otpVerified = true;
       serverAuthAccountsByEmail.set(email, account);
       persistServerAuthAccounts();
       const sessionToken = createServerSessionToken({
@@ -1145,6 +1157,7 @@ app.use((req, res, next) => {
         email: account.email,
         displayName: account.displayName,
         emailVerified: true,
+        otpVerified: true,
         originHost: resolveRequestHost(req),
         userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
       });
@@ -1160,6 +1173,7 @@ app.use((req, res, next) => {
     res.json({
       ok: true,
       emailVerified: true,
+      otpVerified: true,
       refreshIdToken: true
     });
   });
@@ -1201,6 +1215,7 @@ app.use((req, res, next) => {
         email: verified.email || account?.email || null,
         displayName: verified.displayName || account?.displayName || 'Workspace Operator',
         emailVerified: verified.emailVerified === true || account?.emailVerified === true,
+        otpVerified: verified.otpVerified === true || account?.otpVerified === true,
         isServerSession: true
       }
     });

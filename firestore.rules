@@ -13,7 +13,8 @@ service cloud.firestore {
     function isVerifiedOwner(userId) {
       return isSignedIn()
         && request.auth.uid == userId
-        && request.auth.token.email_verified == true;
+        && request.auth.token.email_verified == true
+        && request.auth.token.otpVerified == true;
     }
 
     function isValidId(id) {

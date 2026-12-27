@@ -103,7 +103,12 @@ export interface WorkspaceUser {
   email: string | null;
   displayName: string | null;
   emailVerified: boolean;
+  otpVerified: boolean;
   isServerSession?: boolean;
+}
+
+export function hasCompletedEmailOtp(user: Pick<WorkspaceUser, 'emailVerified' | 'otpVerified'> | null | undefined): boolean {
+  return Boolean(user?.emailVerified && user?.otpVerified);
 }
 
 export const WORKSPACE_SCOPES = [
@@ -346,6 +351,7 @@ function savePersistedServerSession(user: WorkspaceUser | null) {
             email: user.email,
             displayName: user.displayName,
             emailVerified: user.emailVerified,
+            otpVerified: user.otpVerified,
             isServerSession: true
           }
         })
@@ -380,6 +386,7 @@ async function restoreServerSession(): Promise<WorkspaceUser | null> {
       email: data.user.email,
       displayName: data.user.displayName,
       emailVerified: Boolean(data.user.emailVerified),
+      otpVerified: Boolean(data.user.otpVerified),
       isServerSession: true
     };
     cachedServerUser = user;
@@ -459,14 +466,19 @@ export function recordLegalConsentAccepted(uid?: string, email?: string | null):
     void 0;
   }
 
-  const firebaseVerified = Boolean(auth?.currentUser?.emailVerified);
-  const serverVerified = Boolean(cachedServerUser?.emailVerified);
-  if (!firebaseVerified && !serverVerified) {
+  const serverVerified = Boolean(cachedServerUser?.emailVerified && cachedServerUser?.otpVerified);
+  if (!serverVerified && !auth?.currentUser) {
     return;
   }
 
   void (async () => {
     try {
+      if (auth?.currentUser) {
+        const tokenResult = await auth.currentUser.getIdTokenResult();
+        if (tokenResult.claims.otpVerified !== true) return;
+      } else if (!serverVerified) {
+        return;
+      }
       const idToken = await getFirebaseIdToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (idToken) {
@@ -516,12 +528,14 @@ export async function syncAccountLegalConsent(
   }
 }
 
-function toWorkspaceUser(fbUser: User): WorkspaceUser {
+async function toWorkspaceUser(fbUser: User, forceRefresh = false): Promise<WorkspaceUser> {
+  const tokenResult = await fbUser.getIdTokenResult(forceRefresh);
   return {
     uid: fbUser.uid,
     email: fbUser.email,
     displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Workspace Operator',
     emailVerified: fbUser.emailVerified,
+    otpVerified: tokenResult.claims.otpVerified === true,
     isServerSession: false
   };
 }
@@ -532,7 +546,9 @@ export function initAuth(
   clearLegacySessionTokenStorage();
 
   if (auth?.currentUser) {
-    onAuthReady(toWorkspaceUser(auth.currentUser), cachedAccessToken);
+    void toWorkspaceUser(auth.currentUser).then((workspaceUser) => {
+      onAuthReady(workspaceUser, cachedAccessToken);
+    });
   } else {
     void restoreServerSession().then((serverUser) => {
       if (auth?.currentUser) return;
@@ -549,7 +565,9 @@ export function initAuth(
       cachedServerUser = null;
       cachedServerSessionToken = null;
       savePersistedServerSession(null);
-      onAuthReady(toWorkspaceUser(fbUser), cachedAccessToken);
+      void toWorkspaceUser(fbUser).then((workspaceUser) => {
+        onAuthReady(workspaceUser, cachedAccessToken);
+      });
       return;
     }
 
@@ -617,7 +635,7 @@ export async function googleSignInBasic(): Promise<{
     }
 
     return {
-      user: toWorkspaceUser(result.user),
+      user: await toWorkspaceUser(result.user),
       accessToken: cachedAccessToken,
       connectedProviders: Array.from(activeConnectors)
     };
@@ -664,7 +682,7 @@ export async function googleSignInWithWorkspaceScopes(
     }
 
     return {
-      user: toWorkspaceUser(result.user),
+      user: await toWorkspaceUser(result.user),
       accessToken: cachedAccessToken,
       connectedProviders: Array.from(activeConnectors)
     };
@@ -699,7 +717,7 @@ export async function emailPasswordSignIn(
       const result = await signInWithEmailAndPassword(auth, cleanEmail, password);
       activeConnectors = new Set<ConnectorId>(DEFAULT_LOCAL_CONNECTORS);
       return {
-        user: toWorkspaceUser(result.user),
+        user: await toWorkspaceUser(result.user),
         connectedProviders: Array.from(activeConnectors)
       };
     } catch (fbErr) {
@@ -728,7 +746,12 @@ export async function emailPasswordSignIn(
         );
       }
 
-      cachedServerUser = { ...data.user, isServerSession: true };
+      cachedServerUser = {
+        ...data.user,
+        emailVerified: Boolean(data.user.emailVerified),
+        otpVerified: Boolean(data.user.otpVerified),
+        isServerSession: true
+      };
       cachedServerSessionToken = null;
       savePersistedServerSession(cachedServerUser);
       activeConnectors = new Set<ConnectorId>(DEFAULT_LOCAL_CONNECTORS);
@@ -772,6 +795,7 @@ export async function emailPasswordSignUp(
           email: result.user.email || cleanEmail,
           displayName: cleanName.slice(0, 80),
           emailVerified: result.user.emailVerified,
+          otpVerified: false,
           isServerSession: false
         },
         connectedProviders: Array.from(activeConnectors)
@@ -806,7 +830,12 @@ export async function emailPasswordSignUp(
         );
       }
 
-      cachedServerUser = { ...data.user, isServerSession: true };
+      cachedServerUser = {
+        ...data.user,
+        emailVerified: Boolean(data.user.emailVerified),
+        otpVerified: Boolean(data.user.otpVerified),
+        isServerSession: true
+      };
       cachedServerSessionToken = null;
       savePersistedServerSession(cachedServerUser);
       activeConnectors = new Set<ConnectorId>(DEFAULT_LOCAL_CONNECTORS);
@@ -872,7 +901,7 @@ export async function verifyEmailOtp(email: string, code: string): Promise<Works
   if (auth?.currentUser) {
     await auth.currentUser.reload();
     await auth.currentUser.getIdToken(true);
-    return toWorkspaceUser(auth.currentUser);
+    return toWorkspaceUser(auth.currentUser, true);
   }
 
   const restored = await restoreServerSession();

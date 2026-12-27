@@ -152,6 +152,52 @@ test('verifies RS256 Firebase ID token signature, issuer, audience, and expirati
     });
     assert.equal(okResult.valid, true);
     assert.equal(okResult.uid, 'fb_user_999');
+    assert.equal(okResult.emailVerified, false);
+    assert.equal(okResult.otpVerified, false);
+
+    const googleJwt = signTestRs256Jwt({
+      privateKeyPem: privateKey,
+      header: { alg: 'RS256', kid, typ: 'JWT' },
+      payload: {
+        iss: `https://securetoken.google.com/${projectId}`,
+        aud: projectId,
+        sub: 'fb_google_user',
+        user_id: 'fb_google_user',
+        email: 'google.user@example.com',
+        email_verified: true,
+        iat: nowSec - 30,
+        exp: nowSec + 3600
+      }
+    });
+    const googleResult = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: googleJwt,
+      expectedUid: 'fb_google_user'
+    });
+    assert.equal(googleResult.valid, true);
+    assert.equal(googleResult.emailVerified, true);
+    assert.equal(googleResult.otpVerified, false);
+
+    const otpJwt = signTestRs256Jwt({
+      privateKeyPem: privateKey,
+      header: { alg: 'RS256', kid, typ: 'JWT' },
+      payload: {
+        iss: `https://securetoken.google.com/${projectId}`,
+        aud: projectId,
+        sub: 'fb_google_user',
+        user_id: 'fb_google_user',
+        email: 'google.user@example.com',
+        email_verified: true,
+        otpVerified: true,
+        iat: nowSec - 30,
+        exp: nowSec + 3600
+      }
+    });
+    const otpResult = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: otpJwt,
+      expectedUid: 'fb_google_user'
+    });
+    assert.equal(otpResult.emailVerified, true);
+    assert.equal(otpResult.otpVerified, true);
 
     const forgedJwt = signTestRs256Jwt({
       privateKeyPem: attackerPrivateKey,

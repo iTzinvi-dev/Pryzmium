@@ -104,6 +104,7 @@ import {
   googleSignInWithWorkspaceScopes,
   handleFirestoreError,
   hasAcceptedLegalConsent,
+  hasCompletedEmailOtp,
   initAuth,
   logoutUser,
   OperationType,
@@ -2113,7 +2114,7 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    if (!user?.uid || !user.emailVerified) return;
+    if (!user?.uid || !hasCompletedEmailOtp(user)) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -2186,7 +2187,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user || !user.emailVerified) return;
+    if (!user || !hasCompletedEmailOtp(user)) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -2212,7 +2213,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [user?.uid, user?.emailVerified]);
+  }, [user?.uid, user?.emailVerified, user?.otpVerified]);
 
   useEffect(() => {
     const unsubscribe = initAuth(async (workspaceUser, token) => {
@@ -2233,7 +2234,7 @@ export default function App() {
         return;
       }
 
-      if (!workspaceUser.emailVerified) {
+      if (!hasCompletedEmailOtp(workspaceUser)) {
         setProfileReady(false);
         setNeedsConsentGate(false);
         return;
@@ -2311,7 +2312,7 @@ export default function App() {
   }, [evaluateAccountConsent]);
 
   useEffect(() => {
-    if (!user || user.emailVerified) return;
+    if (!user || hasCompletedEmailOtp(user)) return;
     if (!user.email) return;
     if (otpResendAtMs > Date.now()) return;
     void requestEmailOtp(user.email)
@@ -2322,10 +2323,10 @@ export default function App() {
       .catch((err) => {
         setOtpError(err instanceof Error ? err.message : 'Unable to send a verification code.');
       });
-  }, [user?.uid, user?.email, user?.emailVerified]);
+  }, [user?.uid, user?.email, user?.emailVerified, user?.otpVerified]);
 
   useEffect(() => {
-    if (!user?.emailVerified || profileReady) return;
+    if (!user || !hasCompletedEmailOtp(user) || profileReady) return;
     void evaluateAccountConsent(user);
     if (user.isServerSession) {
       const localData = loadLocalVault(user);
@@ -2514,7 +2515,7 @@ export default function App() {
       }
 
       void (async () => {
-        if (!user.emailVerified) return;
+        if (!hasCompletedEmailOtp(user)) return;
         try {
           const idToken = await getFirebaseIdToken();
           const headers: Record<string, string> = {};
@@ -2925,7 +2926,7 @@ export default function App() {
         setUser(res.user);
         setConnectedProviders(res.connectedProviders);
         setNeedsConsentGate(false);
-        if (res.user.emailVerified && res.user.isServerSession) {
+        if (hasCompletedEmailOtp(res.user) && res.user.isServerSession) {
           const localData = loadLocalVault(res.user);
           setProfile(localData.profile);
           setChats(localData.chats);
@@ -2940,7 +2941,7 @@ export default function App() {
         setUser(res.user);
         setConnectedProviders(res.connectedProviders);
         setNeedsConsentGate(false);
-        if (res.user.emailVerified && res.user.isServerSession) {
+        if (hasCompletedEmailOtp(res.user) && res.user.isServerSession) {
           const localData = loadLocalVault(res.user);
           setProfile(localData.profile);
           setChats(localData.chats);
@@ -4908,7 +4909,7 @@ export default function App() {
     );
   }
 
-  if (user && !user.emailVerified) {
+  if (user && !hasCompletedEmailOtp(user)) {
     return (
       <div className="min-h-[100dvh] w-full theme-canvas flex flex-col justify-between overflow-y-auto overflow-x-hidden">
         <header className="relative z-10 w-full border-b theme-border theme-surface px-4 sm:px-8 h-14 flex items-center">

@@ -38,6 +38,7 @@ export interface DurableAuthAccount {
   passwordHash: string;
   createdAt: string;
   emailVerified?: boolean;
+  otpVerified?: boolean;
 }
 
 export interface DurableOtpRecord {
@@ -572,7 +573,7 @@ export async function markAuthAccountVerified(email: string): Promise<DurableAut
   assertDurableStoreReady();
   const account = await loadAuthAccount(email);
   if (!account) return null;
-  const next = { ...account, emailVerified: true };
+  const next = { ...account, emailVerified: true, otpVerified: true };
   await saveAuthAccount(next);
   return next;
 }

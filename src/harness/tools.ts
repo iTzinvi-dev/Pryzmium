@@ -1,3 +1,4 @@
+import { throwIfAborted } from '../lib/security/abort.ts';
 import { HarnessContext } from './kernel.ts';
 import { pruneToolResult } from './compaction.ts';
 import type { HarnessTool, HarnessToolContext, ToolExecutionResult } from './types.ts';
@@ -64,6 +65,7 @@ export async function executeToolCall(params: {
   toolContext: HarnessToolContext;
 }): Promise<ToolPipelineResult> {
   const started = Date.now();
+  throwIfAborted(params.toolContext.abortSignal);
   const tool = params.registry.get(params.toolName);
   if (!tool) {
     return {

@@ -17,7 +17,9 @@ import {
   assertCryptoConfiguration,
   decryptToken,
   encryptToken,
-  getEncryptionKey
+  getEncryptionKey,
+  getHitlHmacKey,
+  getSessionHmacKey
 } from './crypto.ts';
 
 const TEST_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
@@ -226,6 +228,9 @@ test('getEncryptionKey() unconditionally throws if TOKEN_ENCRYPTION_KEY is undef
     process.env.TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
     const encrypted = encryptToken('oauth-secret-refresh-token');
     assert.equal(decryptToken(encrypted), 'oauth-secret-refresh-token');
+    assert.notEqual(getEncryptionKey().toString('hex'), getHitlHmacKey().toString('hex'));
+    assert.notEqual(getEncryptionKey().toString('hex'), getSessionHmacKey().toString('hex'));
+    assert.notEqual(getHitlHmacKey().toString('hex'), getSessionHmacKey().toString('hex'));
   } finally {
     if (prevKey === undefined) {
       delete process.env.TOKEN_ENCRYPTION_KEY;

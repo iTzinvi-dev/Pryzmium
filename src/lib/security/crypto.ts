@@ -19,7 +19,7 @@ export function assertCryptoConfiguration(): void {
   }
 }
 
-export function getEncryptionKey(): Buffer {
+function getMasterKeyMaterial(): Buffer {
   const rawKey = process.env.TOKEN_ENCRYPTION_KEY?.trim();
 
   if (!rawKey) {
@@ -47,6 +47,22 @@ export function getEncryptionKey(): Buffer {
   }
 
   return crypto.createHash('sha256').update(rawKey, 'utf8').digest();
+}
+
+function deriveSubkey(info: string): Buffer {
+  return Buffer.from(crypto.hkdfSync('sha256', getMasterKeyMaterial(), Buffer.alloc(0), info, 32));
+}
+
+export function getEncryptionKey(): Buffer {
+  return deriveSubkey('pryzmium/aes-256-gcm/v1');
+}
+
+export function getHitlHmacKey(): Buffer {
+  return deriveSubkey('pryzmium/hitl-hmac-sha256/v1');
+}
+
+export function getSessionHmacKey(): Buffer {
+  return deriveSubkey('pryzmium/session-hmac-sha256/v1');
 }
 
 export interface EncryptedPayload {
@@ -117,7 +133,7 @@ export function signPendingAction(params: {
   argsHash: string;
   expiresAtMs: number;
 }): string {
-  const key = getEncryptionKey();
+  const key = getHitlHmacKey();
   const message = `${params.uid}:${params.actionId}:${params.toolName}:${params.argsHash}:${params.expiresAtMs}`;
   return crypto.createHmac('sha256', key).update(message, 'utf8').digest('hex');
 }

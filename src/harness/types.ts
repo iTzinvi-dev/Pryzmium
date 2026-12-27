@@ -81,6 +81,7 @@ export interface ModelTurnRequest {
   isCodingTask: boolean;
   stepIndex: number;
   onActivity?: (step: AgentActivityStep) => void;
+  abortSignal?: AbortSignal;
 }
 
 export interface ModelTurnResult {

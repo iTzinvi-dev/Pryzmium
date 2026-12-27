@@ -14,6 +14,7 @@ import {
   signPendingAction
 } from '../lib/security/crypto.ts';
 import type { ConnectorId, RiskLevel } from '../lib/tools/index.ts';
+import { throwIfAborted } from '../lib/security/abort.ts';
 import { compactHarnessMessages } from './compaction.ts';
 import { MINIMAX_CODING_HARNESS_PROMPT, promptForSubagentRole } from './coding-prompt.ts';
 import { snapshotCodingWorkspace } from './coding-workspace.ts';
@@ -87,6 +88,7 @@ export interface HarnessRunParams {
   subagentRole?: SubagentRole;
   invokeModel?: ModelInvoker;
   onActivity?: (step: AgentActivityStep) => void;
+  abortSignal?: AbortSignal;
 }
 
 const DOMAIN_HUMAN_LABELS: Record<TaskDomain, string> = {
@@ -197,7 +199,8 @@ function defaultInvoker(): ModelInvoker {
       functionDeclarations: request.functionDeclarations,
       isCodingTask: request.isCodingTask,
       stepIndex: request.stepIndex,
-      onActivity: request.onActivity
+      onActivity: request.onActivity,
+      abortSignal: request.abortSignal
     });
 }
 
@@ -338,10 +341,13 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
     timestampMs: startTime
   });
 
+  throwIfAborted(params.abortSignal);
+
   const decision = await classifyAndExtractIntent({
     userMessage: params.userMessage,
     history: params.history,
-    connectedProviders: params.connectedProviders
+    connectedProviders: params.connectedProviders,
+    abortSignal: params.abortSignal
   });
 
   const domainActionDetail =
@@ -389,7 +395,8 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         allowSubagents: false,
         subagentRole: nested.role,
         invokeModel,
-        onActivity: params.onActivity
+        onActivity: params.onActivity,
+        abortSignal: params.abortSignal
       });
       return { reply: child.reply, tokensUsed: child.tokensUsed };
     }
@@ -519,10 +526,12 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         timestampMs: Date.now()
       });
 
+      throwIfAborted(params.abortSignal);
       const grounding = await executeSearchGrounding({
         query: params.userMessage,
         urls: decision.needsUrlContext,
-        timeoutMs: 9_000
+        timeoutMs: 9_000,
+        abortSignal: params.abortSignal
       });
 
       if (grounding.ok && grounding.compactGroundingXml) {
@@ -676,6 +685,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         workingMessages = compacted.messages;
       }
 
+      throwIfAborted(params.abortSignal);
       session.append('step/start', { step });
       const turnResult = await invokeModel({
         requestedModelId: params.requestedModelId,
@@ -685,7 +695,8 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         functionDeclarations,
         isCodingTask: isCodingSession,
         stepIndex: step,
-        onActivity: emitStep
+        onActivity: emitStep,
+        abortSignal: params.abortSignal
       });
 
       totalTokens += turnResult.tokensUsed;
@@ -762,7 +773,8 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         subagentRole,
         requestedModelId: params.requestedModelId,
         decision,
-        onActivity: emitStep
+        onActivity: emitStep,
+        abortSignal: params.abortSignal
       };
 
       for (const call of turnResult.toolCalls) {

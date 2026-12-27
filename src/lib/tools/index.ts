@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
+import { abortableFetch } from '../security/abort.ts';
 import { isBlockedHostname, safeFetchText } from '../security/ssrf.ts';
 import { EXTRA_CONNECTOR_TOOLS } from './extra-connectors.ts';
 
@@ -32,6 +33,64 @@ export interface ToolExecutionContext {
   googleAccessToken?: string | null;
   connectorTokens?: Partial<Record<TokenConnectorId, string>>;
   connectedProviders: ConnectorId[];
+  abortSignal?: AbortSignal;
+}
+
+const GOOGLE_WORKSPACE_CONNECTORS = new Set<ConnectorId>([
+  'gmail',
+  'calendar',
+  'drive',
+  'docs',
+  'tasks',
+  'sheets',
+  'keep',
+  'contacts',
+  'youtube'
+]);
+
+export function isHitlConfirmableRisk(risk: RiskLevel): boolean {
+  return risk === 'write' || risk === 'destructive';
+}
+
+export function evaluateConfirmConnectorEnablement(params: {
+  connector: ConnectorId;
+  connectedProviders?: ConnectorId[];
+  googleAccessToken?: string | null;
+  connectorTokens?: Partial<Record<TokenConnectorId, string>>;
+}): { ok: true } | { ok: false; reason: string } {
+  const connected = params.connectedProviders;
+  if (connected && connected.length > 0 && params.connector !== 'system' && !connected.includes(params.connector)) {
+    return {
+      ok: false,
+      reason: `Connector "${params.connector}" is not enabled for this confirmation.`
+    };
+  }
+
+  if (GOOGLE_WORKSPACE_CONNECTORS.has(params.connector) && !params.googleAccessToken?.trim()) {
+    return {
+      ok: false,
+      reason: `Google connector "${params.connector}" is not connected.`
+    };
+  }
+
+  if (
+    (params.connector === 'github' ||
+      params.connector === 'notion' ||
+      params.connector === 'slack' ||
+      params.connector === 'outlook') &&
+    !params.connectorTokens?.[params.connector]?.trim()
+  ) {
+    return {
+      ok: false,
+      reason: `Connector "${params.connector}" is not connected.`
+    };
+  }
+
+  return { ok: true };
+}
+
+function toolFetch(ctx: ToolExecutionContext, url: string, init?: RequestInit): Promise<Response> {
+  return abortableFetch(url, init, ctx.abortSignal);
 }
 
 export interface ToolExecutionResult {
@@ -251,7 +310,7 @@ export const ALL_TOOLS: AgentTool[] = [
       }
     },
     summarizeArgs: (args) => `url=${String(args.url || '').slice(0, 80)}`,
-    execute: async (args) => {
+    execute: async (args, ctx) => {
       const rawUrl = String(args.url || '');
       let parsedUrl: URL;
       try {
@@ -291,7 +350,8 @@ export const ALL_TOOLS: AgentTool[] = [
       const fetched = await safeFetchText(rawUrl, {
         timeoutMs: 8000,
         maxBytes: 512 * 1024,
-        userAgent: 'VektorAgentSafeFetch/1.0'
+        userAgent: 'VektorAgentSafeFetch/1.0',
+        abortSignal: ctx.abortSignal
       });
       if (!fetched.ok) {
         return {
@@ -680,7 +740,7 @@ export const ALL_TOOLS: AgentTool[] = [
         };
       }
       const docId = String(args.documentId);
-      const res = await fetch(
+      const res = await toolFetch(ctx,
         `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`,
         {
           headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
@@ -756,7 +816,7 @@ export const ALL_TOOLS: AgentTool[] = [
       const title = String(args.title);
       const initialContent = args.initialContent ? String(args.initialContent) : '';
 
-      const createRes = await fetch('https://docs.googleapis.com/v1/documents', {
+      const createRes = await toolFetch(ctx,'https://docs.googleapis.com/v1/documents', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${ctx.googleAccessToken}`,
@@ -778,7 +838,7 @@ export const ALL_TOOLS: AgentTool[] = [
       const docId = created.documentId;
 
       if (docId && initialContent.trim()) {
-        await fetch(
+        await toolFetch(ctx,
           `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`,
           {
             method: 'POST',
@@ -855,7 +915,7 @@ export const ALL_TOOLS: AgentTool[] = [
         showCompleted: String(showCompleted)
       });
 
-      const res = await fetch(
+      const res = await toolFetch(ctx,
         `https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?${params.toString()}`,
         {
           headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
@@ -947,7 +1007,7 @@ export const ALL_TOOLS: AgentTool[] = [
       if (args.notes) payload.notes = String(args.notes);
       if (args.dueIso) payload.due = String(args.dueIso);
 
-      const res = await fetch('https://tasks.googleapis.com/tasks/v1/lists/@default/tasks', {
+      const res = await toolFetch(ctx,'https://tasks.googleapis.com/tasks/v1/lists/@default/tasks', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${ctx.googleAccessToken}`,
@@ -1018,7 +1078,7 @@ export const ALL_TOOLS: AgentTool[] = [
       const params = new URLSearchParams({ maxResults: String(maxResults) });
       if (q) params.set('q', q);
 
-      const listRes = await fetch(
+      const listRes = await toolFetch(ctx,
         `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
         {
           headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
@@ -1040,7 +1100,7 @@ export const ALL_TOOLS: AgentTool[] = [
       const rawMessages = (listData.messages || []).slice(0, maxResults);
       const summaries = await Promise.all(
         rawMessages.map(async (item) => {
-          const detailRes = await fetch(
+          const detailRes = await toolFetch(ctx,
             `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(item.id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
             {
               headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
@@ -1111,7 +1171,7 @@ export const ALL_TOOLS: AgentTool[] = [
         };
       }
       const messageId = String(args.messageId);
-      const res = await fetch(
+      const res = await toolFetch(ctx,
         `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=full`,
         {
           headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
@@ -1210,7 +1270,7 @@ export const ALL_TOOLS: AgentTool[] = [
       ].join('\r\n');
 
       const raw = encodeBase64Url(rfc2822);
-      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
+      const res = await toolFetch(ctx,'https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${ctx.googleAccessToken}`,
@@ -1300,7 +1360,7 @@ export const ALL_TOOLS: AgentTool[] = [
       ].join('\r\n');
 
       const raw = encodeBase64Url(rfc2822);
-      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      const res = await toolFetch(ctx,'https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${ctx.googleAccessToken}`,
@@ -1381,7 +1441,7 @@ export const ALL_TOOLS: AgentTool[] = [
         orderBy: 'startTime'
       });
 
-      const res = await fetch(
+      const res = await toolFetch(ctx,
         `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
         {
           headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
@@ -1489,7 +1549,7 @@ export const ALL_TOOLS: AgentTool[] = [
         payload.attendees = [{ email: String(args.attendeeEmail) }];
       }
 
-      const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+      const res = await toolFetch(ctx,'https://www.googleapis.com/calendar/v3/calendars/primary/events', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${ctx.googleAccessToken}`,
@@ -1566,7 +1626,7 @@ export const ALL_TOOLS: AgentTool[] = [
         fields: 'files(id,name,mimeType,modifiedTime,webViewLink)'
       });
 
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+      const res = await toolFetch(ctx,`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
         headers: { Authorization: `Bearer ${ctx.googleAccessToken}` }
       });
 

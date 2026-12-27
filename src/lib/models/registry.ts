@@ -1,6 +1,7 @@
 import dns from 'node:dns';
 import net from 'node:net';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { abortableFetch, mergeAbortSignals, throwIfAborted } from '../security/abort.ts';
 import { wrapUntrustedToolData } from '../security/untrusted.ts';
 import { compressConversationContext } from '../../server/orchestrator/contextCompressor.ts';
 import {
@@ -1352,7 +1353,9 @@ async function callSingleOpenAIRoute(params: {
   messages: AgentConversationMessage[];
   functionDeclarations: FunctionDeclaration[];
   isCodingTask?: boolean;
+  abortSignal?: AbortSignal;
 }): Promise<ModelTurnResponse> {
+  throwIfAborted(params.abortSignal);
   const cfg = getOpenAICompatibleGatewayConfig(params.route.provider);
   if (!cfg) {
     throw new Error(`Provider ${params.route.provider} is not configured on the server.`);
@@ -1420,12 +1423,13 @@ async function callSingleOpenAIRoute(params: {
   ) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), params.route.timeoutMs);
+    const signal = mergeAbortSignals([controller.signal, params.abortSignal]);
     try {
       const { max_tokens, ...baseSampling } = samplingParams;
-      return await fetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      return await abortableFetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
         method: 'POST',
         headers: cfg.headers,
-        signal: controller.signal,
+        signal,
         body: JSON.stringify({
           model: params.route.model,
           messages: buildMessagesPayload(useSystemRole),
@@ -1570,7 +1574,9 @@ async function callSingleGeminiModelWithTimeout(params: {
   timeoutMs?: number;
   isCodingTask?: boolean;
   thinkingLevel?: ThinkingLevel;
+  abortSignal?: AbortSignal;
 }): Promise<ModelTurnResponse> {
+  throwIfAborted(params.abortSignal);
   const ai = getGeminiClient();
   const contents = normalizeGeminiContents(params.messages);
   const apiModelName = resolveGeminiApiModelName(params.modelName);
@@ -1609,7 +1615,8 @@ async function callSingleGeminiModelWithTimeout(params: {
         config: {
           systemInstruction: params.systemInstruction,
           ...(thinkingConfig ? { thinkingConfig } : {}),
-          ...(toolsConfig ? { tools: toolsConfig } : {})
+          ...(toolsConfig ? { tools: toolsConfig } : {}),
+          ...(params.abortSignal ? { abortSignal: params.abortSignal } : {})
         }
       }),
       new Promise<never>((_, reject) => {
@@ -1617,6 +1624,15 @@ async function callSingleGeminiModelWithTimeout(params: {
           () => reject(createGatewayError(`Model ${apiModelName} timed out after ${timeoutMs}ms`, 408)),
           timeoutMs
         );
+      }),
+      new Promise<never>((_, reject) => {
+        if (!params.abortSignal) return;
+        const onAbort = () => reject(createGatewayError('Model invocation aborted.', 499));
+        if (params.abortSignal.aborted) {
+          onAbort();
+          return;
+        }
+        params.abortSignal.addEventListener('abort', onAbort, { once: true });
       })
     ]);
 
@@ -1757,6 +1773,7 @@ export async function invokeSpecialistWithFailover(params: {
   isCodingTask?: boolean;
   stepIndex?: number;
   onActivity?: (step: AgentActivityStep) => void;
+  abortSignal?: AbortSignal;
 }): Promise<ModelTurnResponse> {
   const killSwitch = (process.env.AI_GLOBAL_KILL_SWITCH || '').trim().toLowerCase();
   if (killSwitch === '1' || killSwitch === 'true' || killSwitch === 'yes' || killSwitch === 'on') {
@@ -1836,6 +1853,7 @@ export async function invokeSpecialistWithFailover(params: {
   let emittedCompressionNotice = false;
 
   for (let i = 0; i < dedupedRoutes.length; i++) {
+    throwIfAborted(params.abortSignal);
     const remainingWallMs = MAX_FAILOVER_WALL_MS - (Date.now() - failoverStart);
     if (remainingWallMs < 2_500) {
       break;
@@ -1939,7 +1957,8 @@ export async function invokeSpecialistWithFailover(params: {
           functionDeclarations: params.functionDeclarations,
           timeoutMs: effectiveTimeoutMs,
           isCodingTask: isCoding,
-          thinkingLevel: geminiThinkingLevel
+          thinkingLevel: geminiThinkingLevel,
+          abortSignal: params.abortSignal
         });
       } else {
         response = await callSingleOpenAIRoute({
@@ -1949,7 +1968,8 @@ export async function invokeSpecialistWithFailover(params: {
           systemInstruction: enrichedSystemInstruction,
           messages: turnMessages,
           functionDeclarations: params.functionDeclarations,
-          isCodingTask: isCoding
+          isCodingTask: isCoding,
+          abortSignal: params.abortSignal
         });
       }
 

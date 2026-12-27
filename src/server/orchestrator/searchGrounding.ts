@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { throwIfAborted } from '../../lib/security/abort.ts';
 import { safeFetchText } from '../../lib/security/ssrf.ts';
 import { wrapUntrustedToolData } from '../../lib/security/untrusted.ts';
 
@@ -41,7 +42,10 @@ function getGroundingClient(): GoogleGenAI {
   return groundingClient;
 }
 
-export async function safeExternalFetchUrl(rawUrl: string): Promise<{
+export async function safeExternalFetchUrl(
+  rawUrl: string,
+  abortSignal?: AbortSignal
+): Promise<{
   ok: boolean;
   url: string;
   excerpt: string;
@@ -49,7 +53,8 @@ export async function safeExternalFetchUrl(rawUrl: string): Promise<{
   const fetched = await safeFetchText(rawUrl, {
     timeoutMs: 5_500,
     maxBytes: 512 * 1024,
-    userAgent: 'PryzmiumSafeFetch/1.0'
+    userAgent: 'PryzmiumSafeFetch/1.0',
+    abortSignal
   });
   if (!fetched.ok) {
     return { ok: false, url: fetched.url || rawUrl, excerpt: '' };
@@ -68,7 +73,9 @@ export async function executeSearchGrounding(params: {
   query: string;
   urls?: string[];
   timeoutMs?: number;
+  abortSignal?: AbortSignal;
 }): Promise<SearchGroundingResult> {
+  throwIfAborted(params.abortSignal);
   const start = Date.now();
   const urls = Array.isArray(params.urls) ? params.urls.slice(0, 4) : [];
   const timeoutMs = params.timeoutMs || 10_000;
@@ -101,6 +108,7 @@ export async function executeSearchGrounding(params: {
 
   for (let idx = 0; idx < candidateModels.length; idx++) {
     const candidateModel = candidateModels[idx];
+    throwIfAborted(params.abortSignal);
     const remainingBudgetMs = totalBudgetMs - (Date.now() - start);
     if (remainingBudgetMs < 1_500) break;
     const attemptBudgetMs =
@@ -119,7 +127,8 @@ export async function executeSearchGrounding(params: {
           contents: cleanQuery,
           config: {
             tools: groundingTools,
-            ...(thinkingConfig ? { thinkingConfig } : {})
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+            ...(params.abortSignal ? { abortSignal: params.abortSignal } : {})
           }
         }),
         new Promise<never>((_, reject) => {
@@ -178,7 +187,7 @@ export async function executeSearchGrounding(params: {
 
   let urlExcerpts = '';
   if (urls.length > 0 && sources.length === 0) {
-    const fetched = await Promise.all(urls.map((u) => safeExternalFetchUrl(u)));
+    const fetched = await Promise.all(urls.map((u) => safeExternalFetchUrl(u, params.abortSignal)));
     const validFetches = fetched.filter((item) => item.ok && item.excerpt);
     for (const item of validFetches) {
       if (!seenUris.has(item.url)) {

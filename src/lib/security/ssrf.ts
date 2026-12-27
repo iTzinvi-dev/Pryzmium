@@ -200,11 +200,12 @@ export async function resolvePublicHttpsTarget(rawUrl: string): Promise<PublicHt
 
 export async function safeFetchText(
   rawUrl: string,
-  options?: { timeoutMs?: number; maxBytes?: number; userAgent?: string }
+  options?: { timeoutMs?: number; maxBytes?: number; userAgent?: string; abortSignal?: AbortSignal }
 ): Promise<{ ok: boolean; status: number; text: string; url: string; error?: string }> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BYTES;
   const userAgent = options?.userAgent || 'PryzmiumSafeFetch/1.0';
+  const abortSignal = options?.abortSignal;
 
   let target: PublicHttpsTarget;
   try {
@@ -222,6 +223,16 @@ export async function safeFetchText(
   const ip = target.addresses[0];
   const hostnameIsIp = net.isIP(target.hostname) !== 0;
   const path = `${target.url.pathname || '/'}${target.url.search}`;
+
+  if (abortSignal?.aborted) {
+    return {
+      ok: false,
+      status: 0,
+      text: '',
+      url: rawUrl,
+      error: 'Fetch aborted.'
+    };
+  }
 
   return new Promise((resolve) => {
     const req = https.request(
@@ -308,6 +319,18 @@ export async function safeFetchText(
       }
     );
 
+    const onAbort = () => {
+      req.destroy();
+      resolve({
+        ok: false,
+        status: 0,
+        text: '',
+        url: target.url.toString(),
+        error: 'Fetch aborted.'
+      });
+    };
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+
     req.on('timeout', () => {
       req.destroy();
       resolve({
@@ -319,6 +342,7 @@ export async function safeFetchText(
       });
     });
     req.on('error', (err: NodeJS.ErrnoException) => {
+      abortSignal?.removeEventListener('abort', onAbort);
       resolve({
         ok: false,
         status: 0,

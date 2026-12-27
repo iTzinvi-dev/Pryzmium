@@ -12,8 +12,13 @@ function verifyDirtyDozenAssertions() {
       pass: rules.includes('match /{document=**}') && rules.includes('allow read, write: if false;')
     },
     {
-      name: '2. Email verification enforced on owner helper',
-      pass: rules.includes('request.auth.token.email_verified == true')
+      name: '2. Email verification and OTP claim enforced on owner helper',
+      pass:
+        rules.includes('request.auth.token.email_verified == true') &&
+        rules.includes('request.auth.token.otpVerified == true') &&
+        /function isVerifiedOwner\(userId\) \{\s*return isSignedIn\(\)\s*&& request\.auth\.uid == userId\s*&& request\.auth\.token\.email_verified == true\s*&& request\.auth\.token\.otpVerified == true;/.test(
+          rules
+        )
     },
     {
       name: '3. Connections vault strictly blocks client read and write',
@@ -43,10 +48,11 @@ function verifyDirtyDozenAssertions() {
         auditBlock.includes('allow list:')
     },
     {
-      name: '7b. Profile email must match the verified auth token and password provider is not a bypass',
+      name: '7b. Profile email must match the verified auth token and Google sign-in is not an OTP bypass',
       pass:
         rules.includes('data.email.lower() == request.auth.token.email.lower()') &&
-        !rules.includes("sign_in_provider == 'password'")
+        !rules.includes("sign_in_provider == 'password'") &&
+        !rules.includes("sign_in_provider == 'google.com'")
     },
     {
       name: '8. Secure list queries check resource.data.uid',

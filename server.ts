@@ -114,8 +114,31 @@ import {
   saveAuthAccount,
   savePendingAction,
   saveShare,
-  writeAuditLog
+  writeAuditLog,
+  consumeOtpVerification,
+  getAdminAuth,
+  loadOtpRate,
+  loadOtpRecord,
+  markAuthAccountVerified,
+  saveOtpRate,
+  saveOtpRecord
 } from './src/server/durable-store.ts';
+import {
+  generateOtpCode,
+  hashOtpCode,
+  isValidEmailAddress,
+  isValidOtpCode,
+  OTP_EMAIL_MAX_REQUESTS,
+  OTP_EMAIL_WINDOW_MS,
+  OTP_IP_MAX_REQUESTS,
+  OTP_IP_WINDOW_MS,
+  OTP_MAX_ATTEMPTS,
+  OTP_RESEND_COOLDOWN_MS,
+  OTP_TTL_MS,
+  otpHashesMatch
+} from './src/lib/security/otp.ts';
+import { isOtpMailConfigured, sendOtpEmail, shouldExposeTestOtp } from './src/server/otp-mail.ts';
+import { isProductionRuntime } from './src/server/durable-store.ts';
 
 interface ServerAuthAccount {
   uid: string;
@@ -124,6 +147,8 @@ interface ServerAuthAccount {
   passwordSalt: string;
   passwordHash: string;
   createdAt: string;
+  emailVerified?: boolean;
+  otpVerified?: boolean;
 }
 
 const serverAuthAccountsByEmail = new Map<string, ServerAuthAccount>();
@@ -620,6 +645,59 @@ app.use('/api', (req, res, next) => {
     );
   }
 });
+
+const EMAIL_VERIFICATION_EXEMPT_PATHS = new Set([
+  '/health',
+  '/api/health',
+  '/auth/register',
+  '/api/auth/register',
+  '/auth/login',
+  '/api/auth/login',
+  '/auth/logout',
+  '/api/auth/logout',
+  '/auth/session',
+  '/api/auth/session',
+  '/auth/signin-status',
+  '/api/auth/signin-status',
+  '/auth/signin-check',
+  '/api/auth/signin-check',
+  '/auth/otp/request',
+  '/api/auth/otp/request',
+  '/auth/otp/verify',
+  '/api/auth/otp/verify'
+]);
+
+app.use('/api', async (req, res, next) => {
+  const pathName = req.path;
+  if (
+    EMAIL_VERIFICATION_EXEMPT_PATHS.has(pathName) ||
+    pathName.startsWith('/shares/') ||
+    pathName.startsWith('/api/shares/')
+  ) {
+    next();
+    return;
+  }
+
+  const verified = await verifyFirebaseIdTokenHeader({
+    idTokenHeader: getIdTokenHeader(req),
+    cookieHeader: req.headers.cookie,
+    requestContext: buildRequestSecurityContext(req)
+  });
+  if (verified.valid && (verified.emailVerified !== true || verified.otpVerified !== true)) {
+    sendCustomError(
+      req,
+      res,
+      createForbiddenError(
+        'Verify your email address before using this workspace.',
+        'EMAIL_NOT_VERIFIED',
+        'Enter the 6-digit code sent to your email, then try again.'
+      )
+    );
+    return;
+  }
+  next();
+});
+
 const PORT = Number(process.env.PORT) || 3000;
 
 app.disable('x-powered-by');
@@ -764,7 +842,9 @@ app.use((req, res, next) => {
       displayName,
       passwordSalt: salt,
       passwordHash: hash,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      emailVerified: false,
+      otpVerified: false
     };
 
     serverAuthAccountsByEmail.set(normalizedEmail, account);
@@ -778,6 +858,8 @@ app.use((req, res, next) => {
       uid,
       email: normalizedEmail,
       displayName,
+      emailVerified: false,
+      otpVerified: false,
       originHost: resolveRequestHost(req),
       userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
     });
@@ -796,6 +878,7 @@ app.use((req, res, next) => {
         email: normalizedEmail,
         displayName,
         emailVerified: false,
+        otpVerified: false,
         isServerSession: true
       }
     });
@@ -849,6 +932,8 @@ app.use((req, res, next) => {
       uid: existing.uid,
       email: existing.email,
       displayName: existing.displayName,
+      emailVerified: existing.emailVerified === true,
+      otpVerified: existing.otpVerified === true,
       originHost: resolveRequestHost(req),
       userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
     });
@@ -867,9 +952,229 @@ app.use((req, res, next) => {
         uid: existing.uid,
         email: existing.email,
         displayName: existing.displayName,
-        emailVerified: false,
+        emailVerified: existing.emailVerified === true,
+        otpVerified: existing.otpVerified === true,
         isServerSession: true
       }
+    });
+  });
+
+  app.post('/api/auth/otp/request', async (req, res) => {
+    if (!enforceRateLimitBucket(req, res, 'auth')) {
+      return;
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!isValidEmailAddress(email)) {
+      sendCustomError(req, res, createValidationError('A valid email address is required.'));
+      return;
+    }
+
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid || !verified.email) {
+      sendCustomError(req, res, createAuthError(verified.reason || 'Sign in before requesting a verification code.'));
+      return;
+    }
+    if (verified.email !== email) {
+      sendCustomError(req, res, createForbiddenError('Verification codes can only be requested for the signed-in email.'));
+      return;
+    }
+    if (verified.emailVerified === true && verified.otpVerified === true) {
+      res.json({ ok: true, alreadyVerified: true, cooldownSec: 0 });
+      return;
+    }
+
+    if (isProductionRuntime() && !isOtpMailConfigured()) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'INTERNAL_SERVER_ERROR',
+          statusCode: 503,
+          title: 'Email delivery unavailable',
+          message: 'Verification email delivery is not configured.',
+          hint: 'Set RESEND_API_KEY and OTP_FROM_EMAIL.'
+        })
+      );
+      return;
+    }
+
+    const now = Date.now();
+    const ipKey = `ip:${extractClientIp(req)}`;
+    const emailKey = `email:${email}`;
+    const [emailRate, ipRate, existingOtp] = await Promise.all([
+      loadOtpRate(emailKey),
+      loadOtpRate(ipKey),
+      loadOtpRecord(email)
+    ]);
+
+    const emailTimestamps = (emailRate?.timestamps || []).filter((ts) => now - ts < OTP_EMAIL_WINDOW_MS);
+    const ipTimestamps = (ipRate?.timestamps || []).filter((ts) => now - ts < OTP_IP_WINDOW_MS);
+    if (existingOtp && now - existingOtp.lastSentAtMs < OTP_RESEND_COOLDOWN_MS) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'RATE_LIMIT_EXCEEDED',
+          statusCode: 429,
+          title: 'Please wait before requesting another code',
+          message: 'A verification code was sent recently.',
+          hint: 'Wait 60 seconds before requesting a new code.',
+          retryAfterSec: Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - existingOtp.lastSentAtMs)) / 1000)
+        })
+      );
+      return;
+    }
+    if (emailTimestamps.length >= OTP_EMAIL_MAX_REQUESTS || ipTimestamps.length >= OTP_IP_MAX_REQUESTS) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'RATE_LIMIT_EXCEEDED',
+          statusCode: 429,
+          title: 'Too many verification requests',
+          message: 'Too many verification codes were requested.',
+          hint: 'Wait a few minutes and try again.',
+          retryAfterSec: 60
+        })
+      );
+      return;
+    }
+
+    const code = generateOtpCode();
+    await saveOtpRecord({
+      email,
+      uid: verified.uid,
+      codeHash: hashOtpCode(email, code),
+      expiresAtMs: now + OTP_TTL_MS,
+      attempts: 0,
+      createdAtMs: now,
+      lastSentAtMs: now
+    });
+    await saveOtpRate(emailKey, { timestamps: [...emailTimestamps, now], lastSentAtMs: now });
+    await saveOtpRate(ipKey, { timestamps: [...ipTimestamps, now], lastSentAtMs: now });
+
+    try {
+      await sendOtpEmail({ to: email, code });
+    } catch (err) {
+      sendCustomError(
+        req,
+        res,
+        new AppError({
+          code: 'UPSTREAM_PROVIDER_ERROR',
+          statusCode: 502,
+          title: 'Verification email failed',
+          message: err instanceof Error ? err.message : 'Unable to send the verification email.',
+          hint: 'Retry in a minute. If this continues, contact support.'
+        })
+      );
+      return;
+    }
+
+    res.json({
+      ok: true,
+      cooldownSec: 60,
+      expiresInSec: Math.round(OTP_TTL_MS / 1000),
+      ...(shouldExposeTestOtp() ? { testOtp: code } : {})
+    });
+  });
+
+  app.post('/api/auth/otp/verify', async (req, res) => {
+    if (!enforceRateLimitBucket(req, res, 'auth')) {
+      return;
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!isValidEmailAddress(email) || !isValidOtpCode(code)) {
+      sendCustomError(req, res, createValidationError('A valid email and 6-digit code are required.'));
+      return;
+    }
+
+    const verified = await verifyFirebaseIdTokenHeader({
+      idTokenHeader: getIdTokenHeader(req),
+      cookieHeader: req.headers.cookie,
+      requestContext: buildRequestSecurityContext(req)
+    });
+    if (!verified.valid || !verified.uid || !verified.email) {
+      sendCustomError(req, res, createAuthError(verified.reason || 'Sign in before verifying your email.'));
+      return;
+    }
+    if (verified.email !== email) {
+      sendCustomError(req, res, createForbiddenError('This verification code does not belong to the signed-in email.'));
+      return;
+    }
+
+    const result = await consumeOtpVerification({
+      email,
+      codeHash: hashOtpCode(email, code),
+      nowMs: Date.now(),
+      maxAttempts: OTP_MAX_ATTEMPTS,
+      hashesMatch: otpHashesMatch
+    });
+    if (result !== 'ok') {
+      sendCustomError(
+        req,
+        res,
+        createForbiddenError(
+          result === 'locked'
+            ? 'Too many incorrect codes. Request a new verification email.'
+            : result === 'expired'
+              ? 'This verification code has expired. Request a new one.'
+              : 'The verification code is incorrect.',
+          'FORBIDDEN_ACTION',
+          'Request a new code if this one expired or was locked after 5 attempts.'
+        )
+      );
+      return;
+    }
+
+    const adminAuth = getAdminAuth();
+    if (adminAuth && !verified.uid.startsWith('usr_')) {
+      await adminAuth.updateUser(verified.uid, { emailVerified: true });
+      const firebaseUser = await adminAuth.getUser(verified.uid);
+      await adminAuth.setCustomUserClaims(verified.uid, {
+        ...(firebaseUser.customClaims || {}),
+        otpVerified: true
+      });
+    }
+
+    const account =
+      (await markAuthAccountVerified(email)) ||
+      [...serverAuthAccountsByEmail.values()].find((item) => item.email === email) ||
+      null;
+    if (account) {
+      account.emailVerified = true;
+      account.otpVerified = true;
+      serverAuthAccountsByEmail.set(email, account);
+      persistServerAuthAccounts();
+      const sessionToken = createServerSessionToken({
+        uid: account.uid,
+        email: account.email,
+        displayName: account.displayName,
+        emailVerified: true,
+        otpVerified: true,
+        originHost: resolveRequestHost(req),
+        userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
+      });
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookieHeader(sessionToken, {
+          maxAgeSec: 7 * 24 * 3600,
+          isSecure: isRequestSecure(req)
+        })
+      );
+    }
+
+    res.json({
+      ok: true,
+      emailVerified: true,
+      otpVerified: true,
+      refreshIdToken: true
     });
   });
 
@@ -909,7 +1214,8 @@ app.use((req, res, next) => {
         uid: verified.uid,
         email: verified.email || account?.email || null,
         displayName: verified.displayName || account?.displayName || 'Workspace Operator',
-        emailVerified: false,
+        emailVerified: verified.emailVerified === true || account?.emailVerified === true,
+        otpVerified: verified.otpVerified === true || account?.otpVerified === true,
         isServerSession: true
       }
     });

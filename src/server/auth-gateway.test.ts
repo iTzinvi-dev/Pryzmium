@@ -11,6 +11,7 @@ process.env.TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
 process.env.AUTH_STORE_PATH = path.join(os.tmpdir(), `pryzmium-auth-${process.pid}-${Date.now()}.json`);
 process.env.TRUST_PROXY_HOPS = '0';
 process.env.AI_GLOBAL_KILL_SWITCH = '';
+process.env.PRYZMIUM_OTP_TEST_EXPOSE = '1';
 
 const { app } = (await import('../../server.ts')) as { app: Express };
 
@@ -103,6 +104,51 @@ test('login does not create accounts, sessions stay in cookies, and shares canno
     const adaCookie = cookiePair(registered.setCookie);
     assert.ok(adaCookie);
 
+    const blockedShare = await request(
+      server,
+      'POST',
+      '/api/shares',
+      {
+        chatId: 'chat_ada_1',
+        title: 'Ada private notes',
+        modelId: 'pryzm-1',
+        modelLabel: 'Pryzm 1',
+        authorName: 'Ada',
+        messages: [{ messageId: 'm1', role: 'user', content: 'secret plan', modelId: 'pryzm-1' }]
+      },
+      adaCookie
+    );
+    assert.equal(blockedShare.status, 403);
+    assert.equal(blockedShare.json.code, 'EMAIL_NOT_VERIFIED');
+
+    const adaOtp = await request(
+      server,
+      'POST',
+      '/api/auth/otp/request',
+      { email: 'ada@example.com' },
+      adaCookie
+    );
+    assert.equal(adaOtp.status, 200);
+    const adaOtpAgain = await request(
+      server,
+      'POST',
+      '/api/auth/otp/request',
+      { email: 'ada@example.com' },
+      adaCookie
+    );
+    assert.equal(adaOtpAgain.status, 429);
+    const adaCode = String(adaOtp.json.testOtp || '');
+    assert.match(adaCode, /^\d{6}$/);
+    const adaVerified = await request(
+      server,
+      'POST',
+      '/api/auth/otp/verify',
+      { email: 'ada@example.com', code: adaCode },
+      adaCookie
+    );
+    assert.equal(adaVerified.status, 200);
+    const verifiedAdaCookie = cookiePair(adaVerified.setCookie) || adaCookie;
+
     const wrongPassword = await request(server, 'POST', '/api/auth/login', {
       email: 'ada@example.com',
       password: 'wrong-password'
@@ -123,7 +169,7 @@ test('login does not create accounts, sessions stay in cookies, and shares canno
         authorName: 'Ada',
         messages: [{ messageId: 'm1', role: 'user', content: 'secret plan', modelId: 'pryzm-1' }]
       },
-      adaCookie
+      verifiedAdaCookie
     );
     assert.equal(share.status, 200);
     const shareId = String(share.json.shareId || '');
@@ -137,6 +183,23 @@ test('login does not create accounts, sessions stay in cookies, and shares canno
     });
     assert.equal(other.status, 200);
     const bobCookie = cookiePair(other.setCookie);
+    const bobOtp = await request(
+      server,
+      'POST',
+      '/api/auth/otp/request',
+      { email: 'bob@example.com' },
+      bobCookie
+    );
+    assert.equal(bobOtp.status, 200);
+    const bobVerified = await request(
+      server,
+      'POST',
+      '/api/auth/otp/verify',
+      { email: 'bob@example.com', code: String(bobOtp.json.testOtp || '') },
+      bobCookie
+    );
+    assert.equal(bobVerified.status, 200);
+    const verifiedBobCookie = cookiePair(bobVerified.setCookie) || bobCookie;
     const overwrite = await request(
       server,
       'POST',
@@ -150,7 +213,7 @@ test('login does not create accounts, sessions stay in cookies, and shares canno
         authorName: 'Bob',
         messages: [{ messageId: 'm2', role: 'user', content: 'pwned', modelId: 'pryzm-1' }]
       },
-      bobCookie
+      verifiedBobCookie
     );
     assert.equal(overwrite.status, 200);
     assert.notEqual(overwrite.json.shareId, shareId);
@@ -166,7 +229,7 @@ test('login does not create accounts, sessions stay in cookies, and shares canno
       'POST',
       '/api/quota/reset',
       { uid: adaUser.uid },
-      adaCookie
+      verifiedAdaCookie
     );
     assert.equal(quota.status, 403);
 

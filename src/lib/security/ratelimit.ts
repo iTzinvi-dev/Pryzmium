@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAllowlistedModel, ModelProvider } from '../models/registry.ts';
+import { loadQuota, saveQuota } from '../../server/durable-store.ts';
 
 interface UserQuotaRecord {
   minuteTimestamps: number[];
@@ -604,6 +605,35 @@ export function resetUserQuotaRecord(uid: string): void {
     lastResetDate: today
   });
   persistQuotaStore();
+}
+
+export async function hydrateUserQuota(uid: string): Promise<void> {
+  const remote = await loadQuota(uid);
+  if (!remote) return;
+  quotaStore.set(uid, {
+    minuteTimestamps: Array.isArray(remote.minuteTimestamps) ? remote.minuteTimestamps : [],
+    modelDailyCounts: remote.modelDailyCounts || {},
+    providerDailyCounts: {
+      ...createEmptyProviderCounts(),
+      ...(remote.providerDailyCounts as Record<ModelProvider, number>)
+    },
+    dailyRequestCount: Number(remote.dailyRequestCount) || 0,
+    dailyTokensUsed: Number(remote.dailyTokensUsed) || 0,
+    lastResetDate: remote.lastResetDate || getTodayUtcDate()
+  });
+}
+
+export async function flushUserQuota(uid: string): Promise<void> {
+  const rec = quotaStore.get(uid);
+  if (!rec) return;
+  await saveQuota(uid, {
+    minuteTimestamps: rec.minuteTimestamps,
+    modelDailyCounts: rec.modelDailyCounts,
+    providerDailyCounts: rec.providerDailyCounts,
+    dailyRequestCount: rec.dailyRequestCount,
+    dailyTokensUsed: rec.dailyTokensUsed,
+    lastResetDate: rec.lastResetDate
+  });
 }
 
 export function getUserModelUsageSnapshot(uid: string): {

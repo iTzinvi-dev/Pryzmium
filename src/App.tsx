@@ -54,7 +54,7 @@ import {
   X,
   XCircle
 } from 'lucide-react';
-import hljs from 'highlight.js';
+import hljs from './lib/highlight.ts';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   FormEvent,
@@ -62,6 +62,8 @@ import {
   ReactElement,
   ReactNode,
   UIEvent,
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -70,16 +72,12 @@ import {
 } from 'react';
 import { List, RowComponentProps, useDynamicRowHeight, useListRef } from 'react-window';
 import { AgentActivityTimeline } from './components/AgentActivityTimeline.tsx';
-import { AuditLogView } from './components/AuditLogView.tsx';
 import { ChatErrorBanner, ChatErrorState } from './components/ChatErrorBanner.tsx';
-import { CodingWorkspaceView } from './components/CodingWorkspaceView.tsx';
 import { ConfirmActionCard } from './components/ConfirmActionCard.tsx';
-import { ConnectionsView } from './components/ConnectionsView.tsx';
 import { DiffCodeView, isUnifiedDiffBlock } from './components/DiffCodeView.tsx';
-import { GovernanceView } from './components/GovernanceView.tsx';
-import { LegalSecurityModal, LegalTabId } from './components/LegalSecurityModal.tsx';
 import { CookieConsentBanner } from './components/legal/CookieConsentBanner.jsx';
 import { LegalHub } from './components/legal/LegalHub.jsx';
+import { LegalSecurityModal, LegalTabId } from './components/LegalSecurityModal.tsx';
 import { ModelSelectorModal } from './components/ModelSelectorModal.tsx';
 import { PryzmiumLogo } from './components/PryzmiumLogo.tsx';
 import { useLegalStore } from './store/useLegalStore.js';
@@ -138,6 +136,19 @@ import {
   ToolTraceItem,
   UserProfileDoc
 } from './types/agent.ts';
+
+const AuditLogView = lazy(() =>
+  import('./components/AuditLogView.tsx').then((mod) => ({ default: mod.AuditLogView }))
+);
+const CodingWorkspaceView = lazy(() =>
+  import('./components/CodingWorkspaceView.tsx').then((mod) => ({ default: mod.CodingWorkspaceView }))
+);
+const ConnectionsView = lazy(() =>
+  import('./components/ConnectionsView.tsx').then((mod) => ({ default: mod.ConnectionsView }))
+);
+const GovernanceView = lazy(() =>
+  import('./components/GovernanceView.tsx').then((mod) => ({ default: mod.GovernanceView }))
+);
 
 type ActiveTab = 'workspace' | 'code' | 'connections' | 'audit' | 'profile' | 'settings';
 
@@ -1813,6 +1824,7 @@ export default function App() {
   const [speechError, setSpeechError] = useState<string | null>(null);
   const [isRunningAgent, setIsRunningAgent] = useState(false);
   const [liveActivityRun, setLiveActivityRun] = useState<AgentActivityRunDoc | null>(null);
+  const [keyboardOffsetPx, setKeyboardOffsetPx] = useState(0);
   const [liveActivityCloudSynced, setLiveActivityCloudSynced] = useState(false);
   const [chatActivityRuns, setChatActivityRuns] = useState<AgentActivityRunDoc[]>([]);
   const [chatBannerError, setChatBannerError] = useState<ChatErrorState | null>(null);
@@ -1872,6 +1884,22 @@ export default function App() {
     defaultRowHeight: 220,
     key: activeChatId ?? 'workspace'
   });
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const updateKeyboardOffset = () => {
+      const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      setKeyboardOffsetPx(offset);
+    };
+    updateKeyboardOffset();
+    viewport.addEventListener('resize', updateKeyboardOffset);
+    viewport.addEventListener('scroll', updateKeyboardOffset);
+    return () => {
+      viewport.removeEventListener('resize', updateKeyboardOffset);
+      viewport.removeEventListener('scroll', updateKeyboardOffset);
+    };
+  }, []);
 
   const activityRunsByMessageId = useMemo<Record<string, AgentActivityRunDoc>>(() => {
     const map: Record<string, AgentActivityRunDoc> = {};
@@ -3563,40 +3591,24 @@ export default function App() {
 
       if (!useLocalPersistence && targetChatId) {
         try {
-          if (Array.isArray(data.auditEntries)) {
-            for (const entry of data.auditEntries) {
-              const safeLogId = makeSafeId('log');
-              await setDoc(doc(db, 'users', uid, 'auditLog', safeLogId), {
-                logId: safeLogId,
-                uid,
-                chatId: targetChatId,
-                toolName: String(entry.toolName || 'tool').slice(0, 80),
-                risk: entry.risk || 'read',
-                summary: String(entry.summary || 'Executed tool').slice(0, 600),
-                status: entry.status || 'success',
-                durationMs: Number(entry.durationMs || 0),
-                createdAt: serverTimestamp()
-              });
-            }
-          }
-
           if (data.pendingAction) {
             const pa = data.pendingAction;
-            await setDoc(doc(db, 'users', uid, 'pendingActions', pa.actionId), {
-              actionId: pa.actionId,
-              uid,
-              chatId: targetChatId,
-              toolName: pa.toolName,
-              risk: pa.risk,
-              argsPreview: pa.argsPreview,
-              argsHash: pa.argsHash,
-              serverSignature: pa.serverSignature,
-              warningText: pa.warningText,
-              status: 'pending',
-              expiresAtMs: pa.expiresAtMs,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            });
+            setPendingActionsMap((prev) => ({
+              ...prev,
+              [pa.actionId]: {
+                actionId: pa.actionId,
+                uid,
+                chatId: targetChatId,
+                toolName: pa.toolName,
+                risk: pa.risk,
+                argsPreview: pa.argsPreview,
+                argsHash: pa.argsHash,
+                serverSignature: pa.serverSignature,
+                warningText: pa.warningText,
+                status: 'pending',
+                expiresAtMs: pa.expiresAtMs
+              }
+            }));
           }
 
           const combinedTraceSummary = encodeActivityIntoToolTraceSummary(
@@ -3899,10 +3911,11 @@ export default function App() {
       }
 
       if (res.status === 410) {
-        await updateDoc(doc(db, 'users', uid, 'pendingActions', action.actionId), {
-          status: 'expired',
-          updatedAt: serverTimestamp()
-        });
+        setPendingActionsMap((prev) =>
+          prev[action.actionId]
+            ? { ...prev, [action.actionId]: { ...prev[action.actionId], status: 'expired' } }
+            : prev
+        );
         setChatBannerError({
           statusCode: 410,
           category: '4xx',
@@ -3927,44 +3940,16 @@ export default function App() {
           endpoint: '/api/actions/confirm',
           timestamp: new Date().toISOString()
         });
-        if (data.auditEntry) {
-          const errLogId = makeSafeId('log');
-          await setDoc(doc(db, 'users', uid, 'auditLog', errLogId), {
-            logId: errLogId,
-            uid,
-            chatId: action.chatId,
-            toolName: action.toolName,
-            risk: action.risk,
-            summary: String(data.auditEntry.summary || 'Confirmation failed').slice(0, 600),
-            status: 'error',
-            durationMs: Number(data.auditEntry.durationMs || 0),
-            createdAt: serverTimestamp()
-          });
-        }
         return;
       }
 
       const nextStatus = decision === 'approve' ? 'executed' : 'rejected';
       const durationMs = Number(data.auditEntry?.durationMs || 0);
-      await updateDoc(doc(db, 'users', uid, 'pendingActions', action.actionId), {
-        status: nextStatus,
-        updatedAt: serverTimestamp()
-      });
-
-      if (data.auditEntry) {
-        const confirmLogId = makeSafeId('log');
-        await setDoc(doc(db, 'users', uid, 'auditLog', confirmLogId), {
-          logId: confirmLogId,
-          uid,
-          chatId: action.chatId,
-          toolName: action.toolName,
-          risk: action.risk,
-          summary: String(data.auditEntry.summary || `Action ${nextStatus}`).slice(0, 600),
-          status: nextStatus,
-          durationMs,
-          createdAt: serverTimestamp()
-        });
-      }
+      setPendingActionsMap((prev) =>
+        prev[action.actionId]
+          ? { ...prev, [action.actionId]: { ...prev[action.actionId], status: nextStatus } }
+          : prev
+      );
 
       const followUpMsgId = makeSafeId('msg');
       await setDoc(doc(db, 'users', uid, 'chats', action.chatId, 'messages', followUpMsgId), {
@@ -4029,7 +4014,8 @@ export default function App() {
             uid,
             toolName: item.toolName,
             args: rawArgsJson,
-            fallbackPrompt: msg.content
+            fallbackPrompt: msg.content,
+            chatId: msg.chatId
           })
         });
 
@@ -4168,48 +4154,24 @@ export default function App() {
         saveLocalVault(uid, localData);
         if (user.isServerSession) {
           setAuditLogs([...localData.auditLogs]);
-        } else {
-          try {
-            if (isPausedForConfirm) {
-              const pa = data.pendingAction;
-              await setDoc(doc(db, 'users', uid, 'pendingActions', pa.actionId), {
-                actionId: pa.actionId,
-                uid,
-                chatId: msg.chatId,
-                toolName: pa.toolName,
-                risk: pa.risk,
-                argsPreview: pa.argsPreview,
-                argsHash: pa.argsHash,
-                serverSignature: pa.serverSignature,
-                warningText: pa.warningText,
-                status: 'pending',
-                expiresAtMs: pa.expiresAtMs,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp()
-              });
-            } else if (linkedAction && nextStatus === 'success') {
-              await updateDoc(doc(db, 'users', uid, 'pendingActions', linkedAction.actionId), {
-                status: 'executed',
-                updatedAt: serverTimestamp()
-              });
+        } else if (isPausedForConfirm && data.pendingAction) {
+          const pa = data.pendingAction;
+          setPendingActionsMap((prev) => ({
+            ...prev,
+            [pa.actionId]: {
+              actionId: pa.actionId,
+              uid,
+              chatId: msg.chatId,
+              toolName: pa.toolName,
+              risk: pa.risk,
+              argsPreview: pa.argsPreview,
+              argsHash: pa.argsHash,
+              serverSignature: pa.serverSignature,
+              warningText: pa.warningText,
+              status: 'pending',
+              expiresAtMs: pa.expiresAtMs
             }
-            if (data.auditEntry) {
-              const retryLogId = makeSafeId('log');
-              await setDoc(doc(db, 'users', uid, 'auditLog', retryLogId), {
-                logId: retryLogId,
-                uid,
-                chatId: msg.chatId,
-                toolName: item.toolName,
-                risk: item.risk || 'read',
-                summary: String(data.auditEntry.summary || `Retried ${item.toolName}`).slice(0, 600),
-                status: nextStatus,
-                durationMs,
-                createdAt: serverTimestamp()
-              });
-            }
-          } catch {
-            void 0;
-          }
+          }));
         }
 
         if (!res.ok || !data.ok) {
@@ -4272,6 +4234,45 @@ export default function App() {
       }
     }
   };
+
+  const messageRowProps = useMemo(
+    () => ({
+      messages,
+      models,
+      pendingActionsMap,
+      activityRunsByMessageId,
+      isRunningAgent,
+      confirmingActionId,
+      retryingToolKey,
+      auditLogs,
+      tools,
+      copiedKey,
+      searchQuery: '',
+      focusedMatchMessageId: null,
+      showToolTraces,
+      compactMessages,
+      onCopy: handleCopyText,
+      onDecision: handleConfirmDecision,
+      onRetryTool: handleRetryToolCall
+    }),
+    [
+      messages,
+      models,
+      pendingActionsMap,
+      activityRunsByMessageId,
+      isRunningAgent,
+      confirmingActionId,
+      retryingToolKey,
+      auditLogs,
+      tools,
+      copiedKey,
+      showToolTraces,
+      compactMessages,
+      handleCopyText,
+      handleConfirmDecision,
+      handleRetryToolCall
+    ]
+  );
 
   const handleClearAllConversations = async () => {
     if (!user) return;
@@ -4371,13 +4372,6 @@ export default function App() {
           await deleteDoc(m.ref);
         }
         await deleteDoc(doc(db, 'users', uid, 'chats', c.chatId));
-      }
-
-      const pendingSnap = await getDocs(
-        query(collection(db, 'users', uid, 'pendingActions'), where('uid', '==', uid))
-      );
-      for (const p of pendingSnap.docs) {
-        await deleteDoc(p.ref);
       }
 
       await updateDoc(doc(db, 'users', uid), {
@@ -4531,6 +4525,11 @@ export default function App() {
           setShareModalOpen(false);
           return;
         }
+        if (isMenuOpen) {
+          event.preventDefault();
+          setIsMenuOpen(false);
+          return;
+        }
         if (isRunningAgent) {
           event.preventDefault();
           handleStopStream();
@@ -4579,6 +4578,7 @@ export default function App() {
   }, [
     activeTab,
     handleShareCurrentSession,
+    isMenuOpen,
     isRunningAgent,
     needsConsentGate,
     promptInput,
@@ -5240,7 +5240,7 @@ export default function App() {
                 type="button"
                 onClick={() => setShortcutsModalOpen(false)}
                 aria-label="Close keyboard shortcuts help"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg theme-text-secondary theme-hover"
               >
                 <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
@@ -5321,7 +5321,7 @@ export default function App() {
                 type="button"
                 onClick={() => setShareModalOpen(false)}
                 aria-label="Close share session modal"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg theme-text-secondary theme-hover"
               >
                 <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
@@ -5443,7 +5443,7 @@ export default function App() {
                 type="button"
                 onClick={() => setReportIssueModalOpen(false)}
                 aria-label="Close report issue modal"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg theme-text-secondary theme-hover"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg theme-text-secondary theme-hover"
               >
                 <X className="h-4 w-4" strokeWidth={1.75} />
               </button>
@@ -5593,7 +5593,7 @@ export default function App() {
                       type="button"
                       onClick={() => setIsMenuOpen(false)}
                       aria-label="Close navigation menu"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border theme-border theme-elevated theme-hover theme-text-primary"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border theme-border theme-elevated theme-hover theme-text-primary"
                     >
                       <X className="h-4 w-4" strokeWidth={1.75} />
                     </button>
@@ -5982,7 +5982,7 @@ export default function App() {
                     aria-expanded={isMenuSettingsOpen}
                     aria-label="Toggle quick settings drawer"
                     title="Quick settings"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border theme-border theme-canvas theme-hover theme-text-secondary"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border theme-border theme-canvas theme-hover theme-text-secondary"
                   >
                     {isMenuSettingsOpen ? (
                       <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -6012,7 +6012,7 @@ export default function App() {
                     href="mailto:contact@itzinvi.tech?subject=Pryzmium%20Workspace%20Issue%20Report"
                     title="Email support directly (contact@itzinvi.tech)"
                     aria-label="Email issue report directly"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border theme-border theme-canvas theme-hover theme-text-secondary"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border theme-border theme-canvas theme-hover theme-text-secondary"
                   >
                     <Mail className="h-3.5 w-3.5" strokeWidth={1.75} />
                   </a>
@@ -6176,7 +6176,7 @@ export default function App() {
             aria-expanded={isMenuOpen}
             aria-label="Open navigation and settings menu"
             title="Navigation menu"
-            className={`group relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border touch-manipulation select-none transition-colors lg:hidden ${
+            className={`group relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border touch-manipulation select-none transition-colors lg:hidden ${
               isMenuOpen
                 ? 'theme-btn-primary border-transparent'
                 : 'theme-border theme-elevated theme-hover theme-text-primary'
@@ -6329,12 +6329,15 @@ export default function App() {
 
       {activeTab === 'code' && (
         <main className="flex-1 overflow-y-auto animate-view-enter">
-          <CodingWorkspaceView uid={user.uid} chatId={activeChatId} refreshKey={codingRefreshKey} />
+          <Suspense fallback={<div className="p-6 text-sm theme-text-secondary">Loading code workspace…</div>}>
+            <CodingWorkspaceView uid={user.uid} chatId={activeChatId} refreshKey={codingRefreshKey} />
+          </Suspense>
         </main>
       )}
 
       {activeTab === 'connections' && (
         <main className="flex-1 overflow-y-auto animate-view-enter">
+          <Suspense fallback={<div className="p-6 text-sm theme-text-secondary">Loading connections…</div>}>
           <ConnectionsView
             uid={user.uid}
             hasGoogleToken={hasGoogleToken}
@@ -6355,17 +6358,21 @@ export default function App() {
               setConnectedProviders(DEFAULT_LOCAL_CONNECTORS);
             }}
           />
+          </Suspense>
         </main>
       )}
 
       {activeTab === 'audit' && (
         <main className="flex-1 overflow-y-auto animate-view-enter">
-          <AuditLogView logs={auditLogs} />
+          <Suspense fallback={<div className="p-6 text-sm theme-text-secondary">Loading audit log…</div>}>
+            <AuditLogView logs={auditLogs} />
+          </Suspense>
         </main>
       )}
 
       {activeTab === 'profile' && (
         <main className="flex-1 overflow-y-auto animate-view-enter">
+          <Suspense fallback={<div className="p-6 text-sm theme-text-secondary">Loading profile…</div>}>
           <GovernanceView
             uid={user.uid}
             email={user.email}
@@ -6381,6 +6388,7 @@ export default function App() {
             onDeleteAllUserData={handleDeleteAllUserData}
             onSignOut={logoutUser}
           />
+          </Suspense>
         </main>
       )}
 
@@ -6679,25 +6687,7 @@ export default function App() {
                     rowHeight={dynamicRowHeight}
                     rowKey={getMessageRowKey}
                     rowComponent={VirtualizedChatMessageRow}
-                    rowProps={{
-                      messages,
-                      models,
-                      pendingActionsMap,
-                      activityRunsByMessageId,
-                      isRunningAgent,
-                      confirmingActionId,
-                      retryingToolKey,
-                      auditLogs,
-                      tools,
-                      copiedKey,
-                      searchQuery: '',
-                      focusedMatchMessageId: null,
-                      showToolTraces,
-                      compactMessages,
-                      onCopy: handleCopyText,
-                      onDecision: handleConfirmDecision,
-                      onRetryTool: handleRetryToolCall
-                    }}
+                    rowProps={messageRowProps}
                     overscanCount={4}
                     className="py-4 sm:py-6"
                     style={{ height: '100%', width: '100%' }}
@@ -6707,7 +6697,7 @@ export default function App() {
                       type="button"
                       onClick={handleJumpToBottom}
                       aria-label="Jump to Bottom"
-                      className="absolute bottom-4 right-4 sm:right-6 z-20 inline-flex h-8 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary shadow-sm"
+                      className="absolute bottom-4 right-4 sm:right-6 z-20 inline-flex h-11 items-center gap-1.5 rounded-lg border theme-border theme-elevated theme-hover px-3 text-xs font-medium theme-text-primary shadow-sm"
                     >
                       <ArrowDown className="h-3.5 w-3.5 theme-text-secondary" strokeWidth={1.75} />
                       <span>Latest</span>
@@ -6764,7 +6754,8 @@ export default function App() {
 
             <form
               onSubmit={(e) => handleSendMessage(e)}
-              className="shrink-0 px-3.5 sm:px-6 pt-2 pb-[max(0.9rem,env(safe-area-inset-bottom))]"
+              className="shrink-0 px-3.5 sm:px-6 pt-2"
+              style={{ paddingBottom: `max(0.9rem, env(safe-area-inset-bottom), ${keyboardOffsetPx}px)` }}
             >
               <div className="mx-auto max-w-3xl space-y-2">
                 <div className="composer-shell flex items-center gap-2 p-1.5">
@@ -6801,7 +6792,7 @@ export default function App() {
                     aria-label={isDictating ? 'Stop voice dictation' : 'Start voice dictation'}
                     aria-pressed={isDictating}
                     title={isDictating ? 'Stop voice dictation' : 'Voice dictation'}
-                    className={`inline-flex h-10 min-w-[40px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isDictating
                         ? 'theme-elevated'
                         : 'theme-hover theme-text-secondary'
@@ -6828,7 +6819,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleStopStream}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl theme-btn-danger px-4 text-xs font-medium whitespace-nowrap shrink-0"
+                      className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl theme-btn-danger px-4 text-xs font-medium whitespace-nowrap shrink-0"
                     >
                       <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>Stop</span>
@@ -6838,7 +6829,7 @@ export default function App() {
                       type="submit"
                       disabled={!promptInput.trim()}
                       title="Send prompt (Ctrl+Enter)"
-                      className="inline-flex h-10 min-w-[44px] items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40"
+                      className="inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-xl theme-btn-primary px-4 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40"
                     >
                       <Send className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span className="hidden sm:inline">Send</span>

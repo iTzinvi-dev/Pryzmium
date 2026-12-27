@@ -3,6 +3,9 @@ import fs from 'fs';
 const rules = fs.readFileSync('firestore.rules', 'utf8');
 
 function verifyDirtyDozenAssertions() {
+  const pendingBlock = rules.match(/match \/pendingActions\/\{actionId\} \{[\s\S]*?\n      \}/)?.[0] || '';
+  const auditBlock = rules.match(/match \/auditLog\/\{logId\} \{[\s\S]*?\n      \}/)?.[0] || '';
+
   const assertions = [
     {
       name: '1. Default deny catch-all exists',
@@ -25,15 +28,19 @@ function verifyDirtyDozenAssertions() {
       pass: rules.includes('incoming().createdAt == request.time') && rules.includes('incoming().updatedAt == request.time')
     },
     {
-      name: '6. PendingAction locks terminal states',
-      pass: rules.includes("existing().status == 'pending'")
+      name: '6. PendingAction client writes are fully denied',
+      pass:
+        pendingBlock.includes('allow create, update, delete: if false;') &&
+        pendingBlock.includes('allow get:') &&
+        pendingBlock.includes('allow list:') &&
+        !pendingBlock.includes("incoming().status == 'pending'")
     },
     {
-      name: '7. AuditLog forbids updates and deletes',
+      name: '7. AuditLog client writes are fully denied',
       pass:
-        rules.includes('match /auditLog/{logId}') &&
-        rules.includes('allow update: if false;') &&
-        /match \/auditLog\/\{logId\}[\s\S]*allow delete: if false;/.test(rules)
+        auditBlock.includes('allow create, update, delete: if false;') &&
+        auditBlock.includes('allow get:') &&
+        auditBlock.includes('allow list:')
     },
     {
       name: '7b. Profile email must match the verified auth token and password provider is not a bypass',

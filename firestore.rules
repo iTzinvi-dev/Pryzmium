@@ -502,39 +502,7 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId));
         allow list: if isVerifiedOwner(userId)
           && existing().uid == request.auth.uid;
-        allow create: if isVerifiedOwner(userId)
-          && isValidId(userId)
-          && isValidId(actionId)
-          && isValidPendingAction(incoming(), userId, actionId)
-          && incoming().status == 'pending'
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && exists(/databases/$(database)/documents/users/$(userId)/chats/$(incoming().chatId));
-        allow update: if isVerifiedOwner(userId)
-          && isValidId(userId)
-          && isValidId(actionId)
-          && isValidPendingAction(incoming(), userId, actionId)
-          && existing().status == 'pending'
-          && (incoming().status == 'executed' || incoming().status == 'rejected' || incoming().status == 'expired')
-          && incoming().actionId == existing().actionId
-          && incoming().uid == existing().uid
-          && incoming().chatId == existing().chatId
-          && incoming().toolName == existing().toolName
-          && incoming().risk == existing().risk
-          && incoming().argsPreview == existing().argsPreview
-          && incoming().argsHash == existing().argsHash
-          && incoming().serverSignature == existing().serverSignature
-          && incoming().warningText == existing().warningText
-          && incoming().expiresAtMs == existing().expiresAtMs
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          && exists(/databases/$(database)/documents/users/$(userId));
-        allow delete: if isVerifiedOwner(userId)
-          && isValidId(userId)
-          && isValidId(actionId)
-          && existing().uid == request.auth.uid;
+        allow create, update, delete: if false;
       }
 
       match /auditLog/{logId} {
@@ -545,14 +513,7 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId));
         allow list: if isVerifiedOwner(userId)
           && existing().uid == request.auth.uid;
-        allow create: if isVerifiedOwner(userId)
-          && isValidId(userId)
-          && isValidId(logId)
-          && isValidAuditLogEntry(incoming(), userId, logId)
-          && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-        allow update: if false;
-        allow delete: if false;
+        allow create, update, delete: if false;
       }
     }
   }

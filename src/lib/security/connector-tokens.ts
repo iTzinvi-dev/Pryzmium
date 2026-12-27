@@ -3,6 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { decryptToken, encryptToken, type EncryptedPayload } from './crypto.ts';
 import type { TokenConnectorId } from '../tools/index.ts';
+import {
+  deleteEncryptedConnectorToken,
+  isDurableStoreConfigured,
+  loadEncryptedConnectorTokens,
+  saveEncryptedConnectorToken
+} from '../../server/durable-store.ts';
 
 const TOKEN_CONNECTORS: TokenConnectorId[] = ['github', 'notion', 'slack', 'outlook'];
 const STORE_PATH =
@@ -33,13 +39,29 @@ export function isTokenConnectorId(value: string): value is TokenConnectorId {
   return TOKEN_CONNECTORS.includes(value as TokenConnectorId);
 }
 
-export function saveConnectorToken(uid: string, provider: TokenConnectorId, token: string): void {
+async function readEncryptedRow(uid: string): Promise<Partial<Record<TokenConnectorId, EncryptedPayload>>> {
+  if (isDurableStoreConfigured()) {
+    return loadEncryptedConnectorTokens(uid);
+  }
+  return { ...(loadStore()[uid] || {}) };
+}
+
+export async function saveConnectorToken(uid: string, provider: TokenConnectorId, token: string): Promise<void> {
+  const payload = encryptToken(token);
+  if (isDurableStoreConfigured()) {
+    await saveEncryptedConnectorToken(uid, provider, payload);
+    return;
+  }
   const store = loadStore();
-  store[uid] = { ...(store[uid] || {}), [provider]: encryptToken(token) };
+  store[uid] = { ...(store[uid] || {}), [provider]: payload };
   persistStore(store);
 }
 
-export function deleteConnectorToken(uid: string, provider: TokenConnectorId): void {
+export async function deleteConnectorToken(uid: string, provider: TokenConnectorId): Promise<void> {
+  if (isDurableStoreConfigured()) {
+    await deleteEncryptedConnectorToken(uid, provider);
+    return;
+  }
   const store = loadStore();
   if (!store[uid]) return;
   delete store[uid][provider];
@@ -72,9 +94,8 @@ function operatorEnvToken(provider: TokenConnectorId): string | undefined {
   return process.env.OUTLOOK_TOKEN?.trim() || undefined;
 }
 
-export function listConnectorTokenStatus(uid: string): Record<TokenConnectorId, boolean> {
-  const store = loadStore();
-  const row = store[uid] || {};
+export async function listConnectorTokenStatus(uid: string): Promise<Record<TokenConnectorId, boolean>> {
+  const row = await readEncryptedRow(uid);
   const allowOperatorFallback = canUseOperatorConnectorTokens(uid);
   return {
     github: Boolean(row.github) || (allowOperatorFallback && Boolean(operatorEnvToken('github'))),
@@ -84,9 +105,8 @@ export function listConnectorTokenStatus(uid: string): Record<TokenConnectorId, 
   };
 }
 
-export function loadConnectorTokens(uid: string): Partial<Record<TokenConnectorId, string>> {
-  const store = loadStore();
-  const row = store[uid] || {};
+export async function loadConnectorTokens(uid: string): Promise<Partial<Record<TokenConnectorId, string>>> {
+  const row = await readEncryptedRow(uid);
   const tokens: Partial<Record<TokenConnectorId, string>> = {};
   for (const provider of TOKEN_CONNECTORS) {
     const encrypted = row[provider];

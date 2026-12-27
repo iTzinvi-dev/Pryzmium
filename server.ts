@@ -87,7 +87,9 @@ import {
   checkEndpointRateLimit,
   EndpointBucketType,
   getEndpointRateLimitSnapshot,
+  flushUserQuota,
   getUserModelUsageSnapshot,
+  hydrateUserQuota,
   PROVIDER_DAILY_LIMITS_24H,
   PRYZM_DAILY_LIMIT_24H,
   RATE_LIMIT_CONFIG,
@@ -100,6 +102,20 @@ import {
   getToolByName,
   isHitlConfirmableRisk
 } from './src/lib/tools/index.ts';
+import {
+  assertDurableStoreReady,
+  consumePendingActionAndNonce,
+  findShareByOwnerChat,
+  getPendingAction,
+  hasConsent,
+  loadAuthAccount,
+  loadShare,
+  recordConsent,
+  saveAuthAccount,
+  savePendingAction,
+  saveShare,
+  writeAuditLog
+} from './src/server/durable-store.ts';
 
 interface ServerAuthAccount {
   uid: string;
@@ -341,18 +357,52 @@ function publicShareSnapshot(snapshot: SharedChatSnapshot) {
   return publicSnapshot;
 }
 
-function claimConfirmationSignature(
-  signature: string,
-  expiresAtMs: number
-): 'replay' | 'full' | 'ok' {
-  const now = Date.now();
-  for (const [sig, exp] of usedConfirmationSignatures) {
-    if (exp <= now) usedConfirmationSignatures.delete(sig);
+async function persistIssuedPendingAction(params: {
+  uid: string;
+  chatId: string;
+  pendingAction: {
+    actionId: string;
+    toolName: string;
+    risk: 'write' | 'destructive';
+    argsPreview: string;
+    argsHash: string;
+    serverSignature: string;
+    warningText: string;
+    expiresAtMs: number;
+  };
+}): Promise<void> {
+  await savePendingAction({
+    ...params.pendingAction,
+    uid: params.uid,
+    chatId: params.chatId,
+    status: 'pending'
+  });
+}
+
+async function persistAuditEntries(
+  uid: string,
+  chatId: string,
+  entries: Array<{
+    logId?: string;
+    toolName: string;
+    risk: 'read' | 'write' | 'destructive';
+    summary: string;
+    status: 'success' | 'paused_for_confirm' | 'executed' | 'rejected' | 'error';
+    durationMs: number;
+  }>
+): Promise<void> {
+  for (const entry of entries) {
+    await writeAuditLog({
+      logId: entry.logId || `log_${crypto.randomBytes(8).toString('hex')}`,
+      uid,
+      chatId,
+      toolName: entry.toolName,
+      risk: entry.risk,
+      summary: entry.summary,
+      status: entry.status,
+      durationMs: entry.durationMs
+    });
   }
-  if (usedConfirmationSignatures.has(signature)) return 'replay';
-  if (usedConfirmationSignatures.size >= MAX_STORE_ENTRIES) return 'full';
-  usedConfirmationSignatures.set(signature, expiresAtMs);
-  return 'ok';
 }
 
 function buildModelsListForUser(uid?: string, catalogOverride?: ModelRegistryEntry[]) {
@@ -507,7 +557,8 @@ const RetryToolCallSchema = z.object({
   uid: z.string().min(3).max(128),
   toolName: z.string().min(2).max(80),
   args: z.union([z.record(z.string(), z.unknown()), z.string()]).optional(),
-  fallbackPrompt: z.string().max(4000).optional()
+  fallbackPrompt: z.string().max(4000).optional(),
+  chatId: z.string().min(1).max(128).optional()
 });
 
 const ServerRegisterSchema = z.object({
@@ -546,6 +597,29 @@ const ShareCreateSchema = z.object({
 });
 
 export const app = express();
+
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path === '/api/health') {
+    next();
+    return;
+  }
+  try {
+    assertDurableStoreReady();
+    next();
+  } catch (err) {
+    sendCustomError(
+      req,
+      res,
+      new AppError({
+        code: 'INTERNAL_SERVER_ERROR',
+        statusCode: 503,
+        title: 'Durable storage unavailable',
+        message: err instanceof Error ? err.message : 'Durable storage is required in production.',
+        hint: 'Set FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY, or FIREBASE_SERVICE_ACCOUNT_JSON.'
+      })
+    );
+  }
+});
 const PORT = Number(process.env.PORT) || 3000;
 
 app.disable('x-powered-by');
@@ -695,6 +769,8 @@ app.use((req, res, next) => {
 
     serverAuthAccountsByEmail.set(normalizedEmail, account);
     persistServerAuthAccounts();
+    await saveAuthAccount(account);
+    await recordConsent(uid, normalizedEmail);
     acceptedConsentUids.add(uid);
     acceptedConsentEmails.add(normalizedEmail);
 
@@ -741,7 +817,11 @@ app.use((req, res, next) => {
     }
 
     const normalizedEmail = parsed.data.email.toLowerCase();
-    const existing = serverAuthAccountsByEmail.get(normalizedEmail);
+    const existing =
+      serverAuthAccountsByEmail.get(normalizedEmail) || (await loadAuthAccount(normalizedEmail));
+    if (existing) {
+      serverAuthAccountsByEmail.set(normalizedEmail, existing);
+    }
     const passwordOk = existing
       ? await verifyPasswordScrypt(
           parsed.data.password,
@@ -880,6 +960,7 @@ app.use((req, res, next) => {
     }
 
     const accepted =
+      (await hasConsent(verified.uid, verified.email || undefined)) ||
       acceptedConsentUids.has(verified.uid) ||
       (Boolean(verified.email) && acceptedConsentEmails.has(verified.email as string));
 
@@ -950,6 +1031,7 @@ app.use((req, res, next) => {
     if (verified.email) {
       acceptedConsentEmails.add(verified.email);
     }
+    await recordConsent(verified.uid, verified.email || undefined);
     res.json({ ok: true, accepted: true });
   });
 
@@ -999,7 +1081,7 @@ app.use((req, res, next) => {
         { name: 'write', connector: 'code', description: 'Write a workspace file.', risk: 'write', requiredScopes: [] },
         { name: 'bash', connector: 'code', description: 'Run sandboxed workspace checks.', risk: 'write', requiredScopes: [] }
       ],
-      connectorTokens: listConnectorTokenStatus(verified.uid),
+      connectorTokens: await listConnectorTokenStatus(verified.uid),
       limits: RATE_LIMIT_CONFIG,
       providerLimits24h: PROVIDER_DAILY_LIMITS_24H,
       quota: snapshot
@@ -1075,9 +1157,11 @@ app.use((req, res, next) => {
 
     const data = parsed.data;
     const nowIso = new Date().toISOString();
-    const existing = [...sharedChatsStore.values()].find(
-      (item) => item.ownerUid === verified.uid && item.chatId === data.chatId
-    );
+    const existing =
+      (await findShareByOwnerChat(verified.uid, data.chatId)) ||
+      [...sharedChatsStore.values()].find(
+        (item) => item.ownerUid === verified.uid && item.chatId === data.chatId
+      );
     const shareId = existing?.shareId || `shr_${crypto.randomBytes(16).toString('hex')}`;
 
     if (!existing && sharedChatsStore.size >= MAX_STORE_ENTRIES) {
@@ -1109,10 +1193,11 @@ app.use((req, res, next) => {
     };
 
     sharedChatsStore.set(shareId, snapshot);
+    await saveShare(snapshot);
     res.json({ ok: true, shareId, share: publicShareSnapshot(snapshot) });
   });
 
-  app.get('/api/shares/:shareId', (req, res) => {
+  app.get('/api/shares/:shareId', async (req, res) => {
     if (!enforceRateLimitBucket(req, res, 'shares')) {
       return;
     }
@@ -1130,7 +1215,7 @@ app.use((req, res, next) => {
       return;
     }
 
-    const snapshot = sharedChatsStore.get(shareId);
+    const snapshot = (await loadShare(shareId)) || sharedChatsStore.get(shareId);
     if (!snapshot) {
       sendCustomError(
         req,
@@ -1271,7 +1356,9 @@ app.use((req, res, next) => {
       const estimatedInputTokens = Math.ceil(
         (message.length + JSON.stringify(history).length) / 4
       );
+      await hydrateUserQuota(actorUid);
       const quota = checkAndConsumeRateLimit(actorUid, modelId, estimatedInputTokens);
+      await flushUserQuota(actorUid);
       if (!quota.allowed) {
         sendCustomError(
           req,
@@ -1309,6 +1396,8 @@ app.use((req, res, next) => {
       };
       req.on('close', onClientClose);
 
+      const connectorTokens = await loadConnectorTokens(uid);
+      const durableChatId = chatId || `chat_${uid}`;
       const result = await runWithAbortSignal(abortController.signal, () =>
         runBoundedAgentLoop({
           uid,
@@ -1317,7 +1406,7 @@ app.use((req, res, next) => {
           userMessage: message,
           connectedProviders: connectedProviders as ConnectorId[],
           googleAccessToken,
-          connectorTokens: loadConnectorTokens(uid),
+          connectorTokens,
           chatId,
           abortSignal: abortController.signal,
           onActivity: (step) => {
@@ -1333,6 +1422,13 @@ app.use((req, res, next) => {
 
       const additionalTokens = Math.max(0, result.tokensUsed - estimatedInputTokens);
       addActualTokenUsage(uid, additionalTokens);
+      await flushUserQuota(uid);
+      if (result.pendingAction) {
+        await persistIssuedPendingAction({ uid, chatId: durableChatId, pendingAction: result.pendingAction });
+      }
+      if (Array.isArray(result.auditEntries) && result.auditEntries.length > 0) {
+        await persistAuditEntries(uid, durableChatId, result.auditEntries);
+      }
       const updatedSnapshot = getUserModelUsageSnapshot(uid);
 
       const compactTelemetry = {
@@ -1443,7 +1539,9 @@ app.use((req, res, next) => {
     const estimatedInputTokens = Math.ceil(
       (message.length + JSON.stringify(history).length) / 4
     );
+    await hydrateUserQuota(uid);
     const quota = checkAndConsumeRateLimit(uid, modelId, estimatedInputTokens);
+    await flushUserQuota(uid);
     if (!quota.allowed) {
       sendCustomError(
         req,
@@ -1509,6 +1607,8 @@ app.use((req, res, next) => {
     });
 
     try {
+      const connectorTokens = await loadConnectorTokens(uid);
+      const durableChatId = chatId || `chat_${uid}`;
       const result = await runWithAbortSignal(abortController.signal, () =>
         runBoundedAgentLoop({
           uid,
@@ -1517,7 +1617,7 @@ app.use((req, res, next) => {
           userMessage: message,
           connectedProviders: connectedProviders as ConnectorId[],
           googleAccessToken,
-          connectorTokens: loadConnectorTokens(uid),
+          connectorTokens,
           chatId,
           abortSignal: abortController.signal,
           onActivity: (step) => {
@@ -1536,6 +1636,13 @@ app.use((req, res, next) => {
 
       const additionalTokens = Math.max(0, result.tokensUsed - estimatedInputTokens);
       addActualTokenUsage(uid, additionalTokens);
+      await flushUserQuota(uid);
+      if (result.pendingAction) {
+        await persistIssuedPendingAction({ uid, chatId: durableChatId, pendingAction: result.pendingAction });
+      }
+      if (Array.isArray(result.auditEntries) && result.auditEntries.length > 0) {
+        await persistAuditEntries(uid, durableChatId, result.auditEntries);
+      }
       const updatedSnapshot = getUserModelUsageSnapshot(uid);
 
       writeSseEvent('result', {
@@ -1754,8 +1861,44 @@ app.use((req, res, next) => {
         return;
       }
 
-      const claim = claimConfirmationSignature(serverSignature, expiresAtMs);
-      if (claim === 'replay') {
+      const storedPending = await getPendingAction(uid, actionId);
+      if (!storedPending) {
+        sendCustomError(
+          req,
+          res,
+          createNotFoundError(
+            'Pending action was not found on the server.',
+            'RESOURCE_NOT_FOUND',
+            'Re-run the prompt to generate a fresh confirmation card.'
+          )
+        );
+        return;
+      }
+      if (
+        storedPending.toolName !== toolName ||
+        storedPending.argsHash !== argsHash ||
+        storedPending.serverSignature !== serverSignature ||
+        storedPending.expiresAtMs !== expiresAtMs
+      ) {
+        sendCustomError(
+          req,
+          res,
+          createForbiddenError(
+            'Confirmation payload does not match the server-issued pending action.',
+            'SIGNATURE_TAMPERED'
+          )
+        );
+        return;
+      }
+
+      const claim = await consumePendingActionAndNonce({
+        uid,
+        actionId,
+        signature: serverSignature,
+        nextStatus: decision === 'approve' ? 'executed' : 'rejected',
+        expiresAtMs
+      });
+      if (claim === 'replay' || claim === 'mismatch') {
         sendCustomError(
           req,
           res,
@@ -1767,27 +1910,36 @@ app.use((req, res, next) => {
         );
         return;
       }
-      if (claim === 'full') {
+      if (claim === 'missing') {
         sendCustomError(
           req,
           res,
-          new AppError({
-            code: 'INTERNAL_SERVER_ERROR',
-            statusCode: 503,
-            title: 'Confirmation store full',
-            message: 'This confirmation could not be recorded because unexpired single-use signatures filled the store.',
-            hint: 'Retry after existing confirmation cards expire.'
-          })
+          createNotFoundError(
+            'Pending action was not found on the server.',
+            'RESOURCE_NOT_FOUND',
+            'Re-run the prompt to generate a fresh confirmation card.'
+          )
         );
         return;
       }
 
       if (decision === 'reject') {
+        const rejectLogId = `log_${crypto.randomBytes(8).toString('hex')}`;
+        await writeAuditLog({
+          logId: rejectLogId,
+          uid,
+          chatId: storedPending.chatId,
+          toolName,
+          risk: 'write',
+          summary: `User rejected ${toolName}`,
+          status: 'rejected',
+          durationMs: 0
+        });
         res.json({
           status: 'rejected',
           reply: `Action **${toolName}** was rejected by the user. No changes were made.`,
           auditEntry: {
-            logId: `log_${crypto.randomBytes(8).toString('hex')}`,
+            logId: rejectLogId,
             toolName,
             risk: 'write',
             summary: `User rejected ${toolName}`,
@@ -1840,7 +1992,7 @@ app.use((req, res, next) => {
         typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
           ? authHeader.slice(7).trim()
           : null;
-      const connectorTokens = loadConnectorTokens(uid);
+      const connectorTokens = await loadConnectorTokens(uid);
       const enablement = evaluateConfirmConnectorEnablement({
         connector: toolDef.connector,
         connectedProviders: connectedProviders as ConnectorId[] | undefined,
@@ -1870,6 +2022,17 @@ app.use((req, res, next) => {
       const durationMs = Date.now() - start;
 
       if (!execResult.ok) {
+        const errorLogId = `log_${crypto.randomBytes(8).toString('hex')}`;
+        await writeAuditLog({
+          logId: errorLogId,
+          uid,
+          chatId: storedPending.chatId,
+          toolName: toolDef.name,
+          risk: toolDef.risk,
+          summary: redactSensitiveData(execResult.auditSummary),
+          status: 'error',
+          durationMs
+        });
         sendCustomError(
           req,
           res,
@@ -1883,7 +2046,7 @@ app.use((req, res, next) => {
           {
             status: 'error',
             auditEntry: {
-              logId: `log_${crypto.randomBytes(8).toString('hex')}`,
+              logId: errorLogId,
               toolName: toolDef.name,
               risk: toolDef.risk,
               summary: redactSensitiveData(execResult.auditSummary),
@@ -1895,12 +2058,23 @@ app.use((req, res, next) => {
         return;
       }
 
+      const executedLogId = `log_${crypto.randomBytes(8).toString('hex')}`;
+      await writeAuditLog({
+        logId: executedLogId,
+        uid,
+        chatId: storedPending.chatId,
+        toolName: toolDef.name,
+        risk: toolDef.risk,
+        summary: redactSensitiveData(execResult.auditSummary),
+        status: 'executed',
+        durationMs
+      });
       res.json({
         status: 'executed',
         reply: `Confirmed action **${toolDef.name}** executed: ${redactSensitiveData(execResult.auditSummary)}`,
         data: execResult.data,
         auditEntry: {
-          logId: `log_${crypto.randomBytes(8).toString('hex')}`,
+          logId: executedLogId,
           toolName: toolDef.name,
           risk: toolDef.risk,
           summary: redactSensitiveData(execResult.auditSummary),
@@ -2008,6 +2182,43 @@ app.use((req, res, next) => {
           expiresAtMs
         });
 
+        const retryPending: {
+          actionId: string;
+          toolName: string;
+          risk: 'write' | 'destructive';
+          argsPreview: string;
+          argsHash: string;
+          serverSignature: string;
+          warningText: string;
+          expiresAtMs: number;
+        } = {
+          actionId,
+          toolName: toolDef.name,
+          risk: toolDef.risk === 'destructive' ? 'destructive' : 'write',
+          argsPreview,
+          argsHash,
+          serverSignature,
+          warningText:
+            toolDef.risk === 'destructive'
+              ? 'Destructive / live external action: This action cannot be undone once executed.'
+              : 'Review the exact arguments below. Server-enforced SHA-256 verification expires in 10 minutes.',
+          expiresAtMs
+        };
+        await persistIssuedPendingAction({
+          uid,
+          chatId: parsed.data.chatId || 'chat_retry',
+          pendingAction: retryPending
+        });
+        await persistAuditEntries(uid, parsed.data.chatId || 'chat_retry', [
+          {
+            toolName: toolDef.name,
+            risk: toolDef.risk,
+            summary: `Re-queued confirmation for ${toolDef.name}: ${toolDef.summarizeArgs(validated.data)}`,
+            status: 'paused_for_confirm',
+            durationMs: 0
+          }
+        ]);
+
         res.json({
           ok: true,
           status: 'paused_for_confirm',
@@ -2051,7 +2262,7 @@ app.use((req, res, next) => {
       const execResult = await toolDef.execute(validated.data, {
         uid,
         googleAccessToken,
-        connectorTokens: loadConnectorTokens(uid),
+        connectorTokens: await loadConnectorTokens(uid),
         connectedProviders: [toolDef.connector]
       });
       const durationMs = Date.now() - start;
@@ -2121,7 +2332,7 @@ app.use((req, res, next) => {
       sendCustomError(req, res, createAuthError(verified.reason || 'Authentication required.', 'AUTH_REQUIRED'));
       return;
     }
-    res.json({ ok: true, tokens: listConnectorTokenStatus(verified.uid) });
+    res.json({ ok: true, tokens: await listConnectorTokenStatus(verified.uid) });
   });
 
   app.post('/api/connections/tokens', async (req, res) => {
@@ -2142,8 +2353,8 @@ app.use((req, res, next) => {
       sendCustomError(req, res, createAuthError(verified.reason || 'Authentication required.', 'AUTH_REQUIRED'));
       return;
     }
-    saveConnectorToken(verified.uid, provider, token);
-    res.json({ ok: true, tokens: listConnectorTokenStatus(verified.uid) });
+    await saveConnectorToken(verified.uid, provider, token);
+    res.json({ ok: true, tokens: await listConnectorTokenStatus(verified.uid) });
   });
 
   app.post('/api/connections/tokens/delete', async (req, res) => {
@@ -2163,8 +2374,8 @@ app.use((req, res, next) => {
       sendCustomError(req, res, createAuthError(verified.reason || 'Authentication required.', 'AUTH_REQUIRED'));
       return;
     }
-    deleteConnectorToken(verified.uid, provider);
-    res.json({ ok: true, tokens: listConnectorTokenStatus(verified.uid) });
+    await deleteConnectorToken(verified.uid, provider);
+    res.json({ ok: true, tokens: await listConnectorTokenStatus(verified.uid) });
   });
 
   app.post('/api/connections/encrypt-token', async (req, res) => {

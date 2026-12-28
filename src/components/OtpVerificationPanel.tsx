@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { applyOtpDigits, extractOtpDigits, OTP_LENGTH } from '../lib/otp-input.ts';
+import { extractOtpDigits, OTP_LENGTH } from '../lib/otp-input.ts';
 
 interface OtpVerificationPanelProps {
   email: string;
@@ -20,14 +20,16 @@ export function OtpVerificationPanel({
   onResend,
   onChangeEmail
 }: OtpVerificationPanelProps) {
-  const [digits, setDigits] = useState(['', '', '', '', '', '']);
+  const [code, setCode] = useState('');
+  const [focused, setFocused] = useState(false);
+  const [pasteHint, setPasteHint] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
-  const inputsRef = useRef<Array<HTMLInputElement | null>>([]);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const submittedCodeRef = useRef<string | null>(null);
   const submittingRef = useRef(submitting);
   const onSubmitRef = useRef(onSubmit);
-  const code = digits.join('');
   const remainingSec = Math.max(0, Math.ceil((resendAvailableAtMs - nowMs) / 1000));
+  const activeIndex = Math.min(code.length, OTP_LENGTH - 1);
 
   submittingRef.current = submitting;
   onSubmitRef.current = onSubmit;
@@ -38,38 +40,14 @@ export function OtpVerificationPanel({
   }, []);
 
   useEffect(() => {
-    inputsRef.current[0]?.focus();
+    inputRef.current?.focus();
   }, []);
 
   const canSubmit = useMemo(() => code.length === OTP_LENGTH && !submitting, [code.length, submitting]);
 
-  const focusBox = (index: number) => {
-    inputsRef.current[index]?.focus();
-    inputsRef.current[index]?.select();
-  };
-
-  const commitDigits = (next: string[], focusIndex: number) => {
-    setDigits(next);
-    focusBox(focusIndex);
-  };
-
-  const applyIncomingCode = (startIndex: number, raw: string) => {
-    const incoming = extractOtpDigits(raw);
-    if (!incoming) {
-      const next = [...digits];
-      next[startIndex] = '';
-      setDigits(next);
-      return;
-    }
-    if (incoming.length === 1) {
-      const next = [...digits];
-      next[startIndex] = incoming;
-      setDigits(next);
-      if (startIndex < OTP_LENGTH - 1) focusBox(startIndex + 1);
-      return;
-    }
-    const applied = applyOtpDigits(digits, startIndex, incoming);
-    commitDigits(applied.digits, applied.focusIndex);
+  const updateCode = (raw: string) => {
+    setCode(extractOtpDigits(raw));
+    setPasteHint(null);
   };
 
   const submitCode = async (nextCode: string, source: 'auto' | 'manual') => {
@@ -93,6 +71,23 @@ export function OtpVerificationPanel({
     await submitCode(code, 'manual');
   };
 
+  const handleClipboardPaste = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const next = extractOtpDigits(text);
+      if (next.length !== OTP_LENGTH) {
+        setPasteHint('No 6-digit code found on the clipboard.');
+        inputRef.current?.focus();
+        return;
+      }
+      setPasteHint(null);
+      setCode(next);
+    } catch {
+      setPasteHint('Clipboard access was blocked. Paste the code into the boxes instead.');
+      inputRef.current?.focus();
+    }
+  };
+
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4">
       <div className="space-y-1">
@@ -114,40 +109,73 @@ export function OtpVerificationPanel({
         </div>
       )}
 
-      <fieldset className="space-y-2">
-        <legend className="text-xs font-medium theme-text-secondary">Verification code</legend>
-        <div className="grid grid-cols-6 gap-2">
-          {digits.map((digit, index) => (
-            <input
-              key={index}
-              ref={(node) => {
-                inputsRef.current[index] = node;
-              }}
-              type="text"
-              inputMode="numeric"
-              autoComplete={index === 0 ? 'one-time-code' : 'off'}
-              autoCorrect="off"
-              spellCheck={false}
-              maxLength={OTP_LENGTH}
-              aria-label={`Digit ${index + 1} of 6`}
-              value={digit}
-              onPaste={(event) => {
-                event.preventDefault();
-                applyIncomingCode(index, event.clipboardData.getData('text'));
-              }}
-              onChange={(event) => {
-                applyIncomingCode(index, event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Backspace' && !digits[index] && index > 0) {
-                  inputsRef.current[index - 1]?.focus();
-                }
-              }}
-              className="h-12 w-full rounded-lg border theme-border theme-canvas text-center text-lg font-medium tabular-nums theme-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-            />
-          ))}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="otp-code" className="text-xs font-medium theme-text-secondary">
+            Verification code
+          </label>
+          <button
+            type="button"
+            onClick={() => void handleClipboardPaste()}
+            disabled={submitting}
+            className="inline-flex h-8 items-center justify-center rounded-md border theme-border theme-elevated theme-hover px-2.5 text-xs font-medium theme-text-primary disabled:opacity-50"
+          >
+            Paste
+          </button>
         </div>
-      </fieldset>
+
+        <div className="relative">
+          <div className="grid grid-cols-6 gap-2" aria-hidden="true">
+            {Array.from({ length: OTP_LENGTH }, (_, index) => {
+              const digit = code[index] || '';
+              const active = focused && index === activeIndex;
+              return (
+                <div
+                  key={index}
+                  className={`relative flex h-12 items-center justify-center rounded-lg border theme-canvas text-lg font-medium tabular-nums theme-text-primary ${
+                    active
+                      ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]'
+                      : 'theme-border'
+                  }`}
+                >
+                  {digit}
+                  {active && !digit && (
+                    <span className="absolute h-5 w-px animate-pulse bg-[var(--accent-primary)]" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <input
+            ref={inputRef}
+            id="otp-code"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            autoCorrect="off"
+            spellCheck={false}
+            pattern="[0-9]*"
+            maxLength={OTP_LENGTH}
+            value={code}
+            aria-label="6-digit verification code"
+            onChange={(event) => updateCode(event.target.value)}
+            onPaste={(event) => {
+              event.preventDefault();
+              updateCode(event.clipboardData.getData('text'));
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            className="absolute inset-0 h-full w-full opacity-0"
+            style={{ fontSize: 16, caretColor: 'transparent', color: 'transparent' }}
+          />
+        </div>
+
+        {pasteHint && (
+          <p role="status" className="text-xs theme-text-secondary">
+            {pasteHint}
+          </p>
+        )}
+      </div>
 
       <button
         type="submit"

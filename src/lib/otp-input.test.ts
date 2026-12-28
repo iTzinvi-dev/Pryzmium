@@ -1,16 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyOtpDigits, extractOtpDigits } from './otp-input.ts';
+import { extractOtpDigits } from './otp-input.ts';
 
-test('OTP paste extracts digits and fills every box from a 6-digit code', () => {
+test('OTP paste extracts a 6-digit code from clipboard text', () => {
+  assert.equal(extractOtpDigits('Your Pryzmium verification code is 482913.'), '482913');
   assert.equal(extractOtpDigits('12 34-56'), '123456');
-  const filled = applyOtpDigits(['', '', '', '', '', ''], 3, '123456');
-  assert.deepEqual(filled.digits, ['1', '2', '3', '4', '5', '6']);
-  assert.equal(filled.focusIndex, 5);
-});
-
-test('partial OTP paste starts at the focused box and focuses the last filled digit', () => {
-  const filled = applyOtpDigits(['1', '', '', '', '', ''], 2, '98');
-  assert.deepEqual(filled.digits, ['1', '', '9', '8', '', '']);
-  assert.equal(filled.focusIndex, 3);
+  assert.equal(extractOtpDigits('123456789'), '123456');
+  assert.equal(extractOtpDigits('no code'), '');
 });

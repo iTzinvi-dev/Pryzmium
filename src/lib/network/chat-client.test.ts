@@ -19,10 +19,26 @@ test('generated_image SSE events attach the data URI to the client result', asyn
               dataUri
             })}`,
             '',
+            'event: generated_image',
+            `data: ${JSON.stringify({
+              id: 'img_test',
+              imageId: 'img_test',
+              prompt: 'cyberpunk Dhaka skyline at sunset',
+              mimeType: 'image/jpeg',
+              dataUri
+            })}`,
+            '',
             'event: result',
             `data: ${JSON.stringify({
               reply: 'I have successfully generated the cyberpunk Dhaka skyline at sunset for you',
-              generatedImages: []
+              generatedImages: [
+                {
+                  imageId: 'img_test',
+                  prompt: 'cyberpunk Dhaka skyline at sunset',
+                  mimeType: 'image/jpeg',
+                  dataUri
+                }
+              ]
             })}`,
             ''
           ].join('\n')
@@ -58,6 +74,8 @@ test('generated_image SSE events attach the data URI to the client result', asyn
     assert.equal(seen[0], dataUri);
     assert.equal(result.data.generatedImages[0].imageId, 'img_test');
     assert.equal(result.data.generatedImages[0].dataUri, dataUri);
+    assert.equal(result.data.generatedImages.length, 1);
+    assert.equal(seen.length, 1);
 
     const assistantMessage = {
       role: 'assistant',

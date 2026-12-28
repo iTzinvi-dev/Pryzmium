@@ -27,6 +27,7 @@ import { listSkillCatalog } from './skills.ts';
 import { registerSubagentTool } from './subagent.ts';
 import { executeToolBatch, wrapUntrustedToolResult } from './tools.ts';
 import type { HarnessTool, HarnessToolContext, ModelInvoker, SubagentRole } from './types.ts';
+import { isImageGenLimitMessage } from '../server/image-quota.ts';
 
 const DUPLICATE_CALL_LIMIT = 3;
 const PENDING_ACTION_TTL_MS = 10 * 60 * 1000;
@@ -121,6 +122,8 @@ CRITICAL SECURITY INVARIANTS:
    - When the user asks to generate, draw, create, or design an image, picture, illustration, or artwork, call the generate_image tool directly.
    - Do not write Python, Pillow, SVG, or canvas scripts to fake an image when generate_image is available.
    - After generate_image succeeds, describe the image briefly. Do not paste image data URIs or base64 into the reply.
+   - Generate one image per user request unless the user explicitly asks for multiple images.
+   - If generate_image reports a cooldown or daily limit, tell the user that exact message and do not call generate_image again.
 7. CODE GENERATION & FORMATTING STANDARDS:
    - Always wrap every code snippet, script, markup, query, or terminal command in a fenced Markdown code block with an explicit language tag (e.g., \`\`\`typescript, \`\`\`tsx, \`\`\`javascript, \`\`\`python, \`\`\`html, \`\`\`css, \`\`\`bash, \`\`\`json, \`\`\`sql, \`\`\`rust, \`\`\`go).
    - Write strictly human-written, clean, minimal, modular, production-ready code with consistent 2-space indentation.
@@ -789,6 +792,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         decision,
         onActivity: emitStep,
         abortSignal: params.abortSignal,
+        userMessage: params.userMessage,
         generatedImages
       };
 
@@ -838,6 +842,24 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         toolContext,
         maxParallel: MAX_PARALLEL_TOOLS
       });
+
+      const imageLimitFailure = batch.find(
+        (item) => item.toolName === 'generate_image' && !item.ok && isImageGenLimitMessage(item.error)
+      );
+      if (imageLimitFailure?.error) {
+        session.append('turn/end', { reason: 'image-limit' });
+        return {
+          reply: imageLimitFailure.error,
+          usedModelId: hideUnderlyingModel ? modelEntry.id : usedModelId,
+          tokensUsed: totalTokens,
+          toolTraces,
+          auditEntries,
+          orchestrator: buildPublicOrchestratorMeta(Date.now() - startTime),
+          activitySteps,
+          ...(generatedImages.length > 0 ? { generatedImages } : {}),
+          ...(thinkingBlocks.length > 0 ? { thinkingSummary: thinkingBlocks.join('\n\n').slice(0, 3200) } : {})
+        };
+      }
 
       for (const item of batch) {
         const toolDef = registry.get(item.toolName);

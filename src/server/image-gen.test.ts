@@ -6,11 +6,20 @@ import {
   setPollinationsFetcherForTest,
   toSafeImageDataUri
 } from './image-gen.ts';
+import { resetDurableStoreForTest } from './durable-store.ts';
+import { reserveImageGenerationSlot, resetImageQuotaForTest } from './image-quota.ts';
 
 const JPEG_BYTES = Buffer.from([
   0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
   0x00, 0x01, 0x00, 0x00, 0xff, 0xd9, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 ]);
+
+function jsonImageResponse(bytes = JPEG_BYTES): Response {
+  return new Response(JSON.stringify({ success: true, result: { image: bytes.toString('base64') } }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
 
 test('generate_image rejects an empty prompt and oversized image bytes', () => {
   assert.throws(() => normalizeImagePrompt('   '), /prompt is required/);
@@ -18,25 +27,26 @@ test('generate_image rejects an empty prompt and oversized image bytes', () => {
   assert.throws(() => toSafeImageDataUri(Buffer.alloc(40, 0x11)), /unsupported image type/);
 });
 
-test('generate_image uses a mocked Cloudflare response', async () => {
+test('generate_image uses a mocked Cloudflare FLUX.2 multipart response', async () => {
   const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
   const previousToken = process.env.CLOUDFLARE_API_TOKEN;
   const previousFetch = globalThis.fetch;
   process.env.CLOUDFLARE_ACCOUNT_ID = '  "acct_test"  ';
   process.env.CLOUDFLARE_API_TOKEN = "  'cf_test_token'  ";
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    assert.match(String(input), /api\.cloudflare\.com\/client\/v4\/accounts\/acct_test\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell/);
+    assert.match(String(input), /api\.cloudflare\.com\/client\/v4\/accounts\/acct_test\/ai\/run\/@cf\/black-forest-labs\/flux-2-klein-9b/);
     assert.equal(init?.method, 'POST');
-    assert.deepEqual(JSON.parse(String(init?.body || '')), {
-      prompt: 'a small brass compass',
-      steps: 4
-    });
     const headers = new Headers(init?.headers);
     assert.equal(headers.get('Authorization'), 'Bearer cf_test_token');
-    return new Response(JSON.stringify({ success: true, result: { image: JPEG_BYTES.toString('base64') } }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' }
-    });
+    assert.match(headers.get('Content-Type') || '', /multipart\/form-data/);
+    const bodyText = Buffer.from(init?.body as Buffer).toString('utf8');
+    assert.match(bodyText, /a small brass compass/);
+    assert.match(bodyText, /name="width"/);
+    assert.match(bodyText, /1280/);
+    assert.match(bodyText, /name="height"/);
+    assert.match(bodyText, /720/);
+    assert.doesNotMatch(bodyText, /name="steps"/);
+    return jsonImageResponse();
   }) as typeof fetch;
 
   try {
@@ -45,6 +55,45 @@ test('generate_image uses a mocked Cloudflare response', async () => {
     assert.equal(image.mimeType, 'image/jpeg');
     assert.equal(image.dataUri.startsWith('data:image/jpeg;base64,'), true);
     assert.equal(image.prompt, 'a small brass compass');
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
+    if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+    else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+  }
+});
+
+test('generate_image falls back from FLUX.2 klein to FLUX.1 schnell', async () => {
+  const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const previousToken = process.env.CLOUDFLARE_API_TOKEN;
+  const previousFetch = globalThis.fetch;
+  const urls: string[] = [];
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'acct_test';
+  process.env.CLOUDFLARE_API_TOKEN = 'cf_test_token';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes('flux-2-klein-9b')) {
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 5007, message: 'No such model' }] }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    assert.match(url, /flux-1-schnell/);
+    assert.deepEqual(JSON.parse(String(init?.body || '')), {
+      prompt: 'a small brass compass',
+      steps: 4
+    });
+    return jsonImageResponse();
+  }) as typeof fetch;
+
+  try {
+    const image = await generateImage({ prompt: 'a small brass compass', steps: 4 });
+    assert.equal(image.provider, 'cloudflare');
+    assert.equal(urls.length, 2);
+    assert.match(urls[0], /flux-2-klein-9b/);
+    assert.match(urls[1], /flux-1-schnell/);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -76,11 +125,10 @@ test('generate_image logs a sanitized Cloudflare 400 without the API token', asy
       () => generateImage({ prompt: 'a small brass compass', steps: 4 }),
       /Cloudflare image generation failed with HTTP 400/
     );
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /status=400/);
-    assert.match(errors[0], /5004/);
-    assert.match(errors[0], /Additional properties not allowed/);
-    assert.doesNotMatch(errors[0], /cf_secret_token/);
+    assert.equal(errors.some((line) => /status=400/.test(line)), true);
+    assert.equal(errors.some((line) => /5004/.test(line)), true);
+    assert.equal(errors.some((line) => /Additional properties not allowed/.test(line)), true);
+    assert.equal(errors.some((line) => /cf_secret_token/.test(line)), false);
   } finally {
     console.error = originalError;
     globalThis.fetch = previousFetch;
@@ -143,5 +191,36 @@ test('generate_image falls back to Pollinations when Cloudflare is not configure
     else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
     if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
     else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+  }
+});
+
+test('generate_image refunds a reserved quota slot when Cloudflare fails', async () => {
+  resetDurableStoreForTest();
+  resetImageQuotaForTest();
+  const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const previousToken = process.env.CLOUDFLARE_API_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'acct_test';
+  process.env.CLOUDFLARE_API_TOKEN = 'cf_test_token';
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ success: false, errors: [{ message: 'upstream failed' }] }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' }
+    })) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => generateImage({ prompt: 'a failing skyline', uid: 'usr_refund' }),
+      /Cloudflare image generation failed/
+    );
+    const retry = await reserveImageGenerationSlot({ uid: 'usr_refund' });
+    assert.equal(retry.ok, true);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
+    if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+    else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+    resetImageQuotaForTest();
   }
 });

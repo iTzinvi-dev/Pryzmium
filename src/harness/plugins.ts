@@ -21,6 +21,8 @@ import {
 } from './scratch.ts';
 import { executeToolCall } from './tools.ts';
 import { generateImage } from '../server/image-gen.ts';
+import { isImageGenLimitError } from '../server/image-quota.ts';
+import { userRequestedMultipleImages } from '../lib/generated-image-store.ts';
 import { getOrCreateSessionLog } from './session.ts';
 import { getSessionPlan, setSessionPlan, setSessionTodos } from './state.ts';
 import { HARNESS_SKILLS, listSkillCatalog, loadSkill } from './skills.ts';
@@ -872,7 +874,7 @@ function imagePlugin(): { name: string; inject: string[]; apply(ctx: HarnessCont
           'Generate an image from a text prompt. Use this when the user asks to generate, draw, or create a picture.',
         risk: 'read',
         connector: 'harness',
-        timeoutMs: 45_000,
+        timeoutMs: 60_000,
         parallelSafe: false,
         zodSchema: z.object({
           prompt: z.string().min(1).max(800),
@@ -904,31 +906,61 @@ function imagePlugin(): { name: string; inject: string[]; apply(ctx: HarnessCont
         },
         summarizeArgs: (args) => `Generate image: ${String(args.prompt || '').slice(0, 80)}`,
         execute: async (args, toolCtx) => {
-          const image = await generateImage({
-            prompt: args.prompt,
-            aspectRatio: args.aspectRatio,
-            steps: args.steps,
-            abortSignal: toolCtx.abortSignal
-          });
-          toolCtx.generatedImages?.push({
-            imageId: image.imageId,
-            prompt: image.prompt,
-            aspectRatio: image.aspectRatio,
-            mimeType: image.mimeType,
-            dataUri: image.dataUri
-          });
-          return {
-            ok: true,
-            data: {
-              imageId: image.imageId,
-              prompt: image.prompt,
-              aspectRatio: image.aspectRatio,
-              mimeType: image.mimeType,
-              provider: image.provider,
-              note: 'The image is shown to the user. Do not repeat image bytes or data URIs.'
-            },
-            auditSummary: `Generated an image for "${image.prompt.slice(0, 80)}"`
-          };
+          const alreadyGenerated = toolCtx.generatedImages?.length || 0;
+          const allowMultiple = userRequestedMultipleImages(toolCtx.userMessage || '');
+          if (!allowMultiple && alreadyGenerated >= 1) {
+            return {
+              ok: false,
+              error: 'Only one image can be generated per request unless you ask for multiple images.',
+              auditSummary: 'Skipped a duplicate generate_image call in the same turn.'
+            };
+          }
+          if (alreadyGenerated >= 4) {
+            return {
+              ok: false,
+              error: 'A maximum of 4 images can be generated in one request.',
+              auditSummary: 'Stopped generate_image after the per-request image cap.'
+            };
+          }
+          try {
+            const image = await generateImage({
+              prompt: args.prompt,
+              aspectRatio: args.aspectRatio,
+              steps: args.steps,
+              abortSignal: toolCtx.abortSignal,
+              uid: toolCtx.uid
+            });
+            if (!toolCtx.generatedImages?.some((item) => item.imageId === image.imageId)) {
+              toolCtx.generatedImages?.push({
+                imageId: image.imageId,
+                prompt: image.prompt,
+                aspectRatio: image.aspectRatio,
+                mimeType: image.mimeType,
+                dataUri: image.dataUri
+              });
+            }
+            return {
+              ok: true,
+              data: {
+                imageId: image.imageId,
+                prompt: image.prompt,
+                aspectRatio: image.aspectRatio,
+                mimeType: image.mimeType,
+                provider: image.provider,
+                note: 'The image is shown to the user. Do not repeat image bytes or data URIs.'
+              },
+              auditSummary: `Generated an image for "${image.prompt.slice(0, 80)}"`
+            };
+          } catch (error) {
+            if (isImageGenLimitError(error)) {
+              return {
+                ok: false,
+                error: error.message,
+                auditSummary: error.message
+              };
+            }
+            throw error;
+          }
         }
       });
     }

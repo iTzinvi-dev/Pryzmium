@@ -283,6 +283,12 @@ export async function streamChatWithActivity(params: {
   timeoutMs?: number;
   onRunStarted?: (meta: { runId: string; startedAtMs: number; requestedModelId: string }) => void;
   onActivityStep?: (step: AgentActivityStep, runId: string) => void;
+  onGeneratedImage?: (image: {
+    imageId: string;
+    prompt: string;
+    mimeType: string;
+    dataUri: string;
+  }) => void;
 }): Promise<ChatStreamResult> {
   const {
     endpoint = '/api/chat/stream',
@@ -291,7 +297,8 @@ export async function streamChatWithActivity(params: {
     userSignal,
     timeoutMs = CHAT_REQUEST_TIMEOUT_MS,
     onRunStarted,
-    onActivityStep
+    onActivityStep,
+    onGeneratedImage
   } = params;
   const startedAt = Date.now();
 
@@ -368,9 +375,31 @@ export async function streamChatWithActivity(params: {
     const streamState: {
       finalResult: Record<string, any> | null;
       streamErrorPayload: Record<string, any> | null;
+      generatedImages: Array<{
+        imageId: string;
+        prompt: string;
+        mimeType: string;
+        dataUri: string;
+      }>;
     } = {
       finalResult: null,
-      streamErrorPayload: null
+      streamErrorPayload: null,
+      generatedImages: []
+    };
+
+    const rememberGeneratedImage = (raw: Record<string, any>) => {
+      const imageId = typeof raw.imageId === 'string' ? raw.imageId : typeof raw.id === 'string' ? raw.id : '';
+      const dataUri = typeof raw.dataUri === 'string' ? raw.dataUri : '';
+      if (!imageId || !dataUri.startsWith('data:image/')) return;
+      if (streamState.generatedImages.some((image) => image.imageId === imageId)) return;
+      const image = {
+        imageId,
+        prompt: String(raw.prompt || 'Generated image'),
+        mimeType: String(raw.mimeType || 'image/jpeg'),
+        dataUri
+      };
+      streamState.generatedImages.push(image);
+      onGeneratedImage?.(image);
     };
 
     const processEventBlock = (block: string) => {
@@ -403,8 +432,18 @@ export async function streamChatWithActivity(params: {
         });
       } else if (eventName === 'activity' && parsed.step) {
         onActivityStep?.(parsed.step as AgentActivityStep, String(parsed.runId || ''));
+      } else if (eventName === 'generated_image') {
+        rememberGeneratedImage(parsed);
       } else if (eventName === 'result') {
-        streamState.finalResult = parsed;
+        if (Array.isArray(parsed.generatedImages)) {
+          for (const image of parsed.generatedImages) {
+            if (image && typeof image === 'object') rememberGeneratedImage(image as Record<string, any>);
+          }
+        }
+        streamState.finalResult = {
+          ...parsed,
+          generatedImages: streamState.generatedImages
+        };
       } else if (eventName === 'error') {
         streamState.streamErrorPayload = parsed;
       }

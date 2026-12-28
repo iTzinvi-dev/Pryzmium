@@ -18,7 +18,13 @@ export function GeneratedImageSkeleton() {
   );
 }
 
-export function GeneratedImageCard({ image }: { image: GeneratedImageView }) {
+export function GeneratedImageCard({
+  image,
+  onReady
+}: {
+  image: GeneratedImageView;
+  onReady?: () => void;
+}) {
   const downloadName = `${image.imageId}.${image.mimeType === 'image/png' ? 'png' : image.mimeType === 'image/webp' ? 'webp' : 'jpg'}`;
 
   return (
@@ -26,7 +32,8 @@ export function GeneratedImageCard({ image }: { image: GeneratedImageView }) {
       <img
         src={image.dataUri}
         alt={image.prompt || 'Generated image'}
-        className="block h-auto w-full bg-black/20 object-contain"
+        className="block h-auto min-h-40 w-full bg-black/20 object-contain"
+        onLoad={() => onReady?.()}
       />
       <figcaption className="flex flex-wrap items-center gap-2 border-t theme-border px-3 py-2">
         <a

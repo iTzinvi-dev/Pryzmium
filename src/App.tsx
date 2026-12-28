@@ -1669,7 +1669,17 @@ function VirtualizedChatMessageRow({
           })}
 
           {Array.isArray(msg.generatedImages) &&
-            msg.generatedImages.map((image) => <GeneratedImageCard key={image.imageId} image={image} />)}
+            msg.generatedImages.map((image) => (
+              <GeneratedImageCard
+                key={image.imageId}
+                image={image}
+                onReady={() => {
+                  window.requestAnimationFrame(() => {
+                    window.dispatchEvent(new Event('resize'));
+                  });
+                }}
+              />
+            ))}
 
           {linkedAction && (
             <ConfirmActionCard
@@ -2616,7 +2626,16 @@ export default function App() {
         });
         list.sort((a, b) => (a.messageId > b.messageId ? 1 : -1));
         if (list.length > 0) {
-          setMessages(list);
+          setMessages((prev) => {
+            const previousById = new Map(prev.map((message) => [message.messageId, message]));
+            return list.map((message) => {
+              const previousImages = previousById.get(message.messageId)?.generatedImages;
+              if ((!message.generatedImages || message.generatedImages.length === 0) && previousImages?.length) {
+                return { ...message, generatedImages: previousImages };
+              }
+              return message;
+            });
+          });
           localData.messagesByChat[activeChatId] = list;
           saveLocalVault(uid, localData);
           void getDocs(collection(db, 'users', uid, 'chats', activeChatId, 'generatedImages'))
@@ -3753,9 +3772,25 @@ export default function App() {
       });
 
       setMessages((prev) => {
-        if (prev.some((m) => m.messageId === assistantMsgId)) return prev;
-        return [...prev, assistantMsgObj];
+        const existingIndex = prev.findIndex((m) => m.messageId === assistantMsgId);
+        if (existingIndex === -1) return [...prev, assistantMsgObj];
+        const next = [...prev];
+        next[existingIndex] = {
+          ...next[existingIndex],
+          ...assistantMsgObj,
+          generatedImages: assistantMsgObj.generatedImages || next[existingIndex].generatedImages
+        };
+        return next;
       });
+      if (generatedImages.length > 0) {
+        const localData = loadLocalVault(user);
+        const existingMsgs = localData.messagesByChat[targetChatId] || [];
+        localData.messagesByChat[targetChatId] = [
+          ...existingMsgs.filter((message) => message.messageId !== assistantMsgId),
+          assistantMsgObj
+        ];
+        saveLocalVault(uid, localData);
+      }
       setCodingRefreshKey((value) => value + 1);
 
       if (!useLocalPersistence && targetChatId) {

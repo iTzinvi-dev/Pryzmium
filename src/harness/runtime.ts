@@ -23,7 +23,12 @@ import { mountDefaultPlugins, selectHarnessTools } from './plugins.ts';
 import { SystemPromptAssembler } from './prompt.ts';
 import { getOrCreateSessionLog, resetSessionLog } from './session.ts';
 import { getSessionPlan, getSessionTodos, setSessionPlan } from './state.ts';
-import { listSkillCatalog } from './skills.ts';
+import {
+  detectCodeIntent,
+  detectImageGenerationIntent,
+  formatSelectedSkillsForPrompt,
+  selectSkillsForRequest
+} from '../server/skills/skillRegistry.ts';
 import { registerSubagentTool } from './subagent.ts';
 import { executeToolBatch, wrapUntrustedToolResult } from './tools.ts';
 import type { HarnessTool, HarnessToolContext, ModelInvoker, SubagentRole } from './types.ts';
@@ -625,10 +630,24 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         content: `Coding workspace files:\n${snapshot.files.map((file) => `- ${file.path} (${file.chars} chars)`).join('\n')}`
       });
     }
+    const selectedSkills = selectSkillsForRequest({
+      domain: decision.domain,
+      prompt: params.userMessage,
+      needsImageGen: detectImageGenerationIntent(params.userMessage),
+      hasCode: detectCodeIntent(params.userMessage)
+    });
     assembler.register({
       id: 'skills',
       order: 30,
-      content: `Skill catalog:\n${listSkillCatalog()}`
+      content: formatSelectedSkillsForPrompt(selectedSkills)
+    });
+    emitStep({
+      id: 'skills',
+      phase: 'routing',
+      status: 'done',
+      title: `Loaded skills: ${selectedSkills.map((skill) => skill.id).join(', ')}`,
+      detail: selectedSkills.map((skill) => skill.name).join(', '),
+      timestampMs: Date.now()
     });
 
     const domainDirective =
@@ -681,7 +700,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         };
       }
 
-      const compacted = compactHarnessMessages(workingMessages);
+      const compacted = compactHarnessMessages(workingMessages, { domain: decision.domain });
       if (compacted.compressedTurnsCount > 0) {
         compressedTurnsCount = Math.max(compressedTurnsCount, compacted.compressedTurnsCount);
         compressionSavedChars = Math.max(compressionSavedChars, compacted.savedChars);

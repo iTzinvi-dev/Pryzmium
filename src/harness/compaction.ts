@@ -1,5 +1,9 @@
 import type { AgentConversationMessage } from '../lib/models/registry.ts';
-import { compressConversationContext } from '../server/orchestrator/contextCompressor.ts';
+import {
+  compressConversationContext,
+  isCodingContextDomain
+} from '../server/orchestrator/contextCompressor.ts';
+import type { TaskDomain } from '../types/agent.ts';
 
 export interface HarnessCompressionResult {
   messages: AgentConversationMessage[];
@@ -9,7 +13,9 @@ export interface HarnessCompressionResult {
 }
 
 const TOOL_RESULT_SOFT_LIMIT = 3500;
+const CODING_TOOL_RESULT_LIMIT = 8000;
 const CONTEXT_CHAR_BUDGET = 22_000;
+const CODING_CONTEXT_CHAR_BUDGET = 36_000;
 
 export function pruneToolResult(content: string, maxChars = TOOL_RESULT_SOFT_LIMIT): string {
   if (content.length <= maxChars) return content;
@@ -18,15 +24,19 @@ export function pruneToolResult(content: string, maxChars = TOOL_RESULT_SOFT_LIM
 
 export function compactHarnessMessages(
   messages: AgentConversationMessage[],
-  options?: { keepRecentTurns?: number }
+  options?: { keepRecentTurns?: number; domain?: TaskDomain }
 ): HarnessCompressionResult {
+  const codingContext = isCodingContextDomain(options?.domain);
+  const toolLimit = codingContext ? CODING_TOOL_RESULT_LIMIT : TOOL_RESULT_SOFT_LIMIT;
   const pruned = messages.map((message) => {
     if (message.role !== 'tool') return message;
-    return { ...message, content: pruneToolResult(message.content) };
+    return { ...message, content: pruneToolResult(message.content, toolLimit) };
   });
 
   const totalChars = pruned.reduce((sum, message) => sum + message.content.length, 0);
-  if (pruned.length <= 8 && totalChars <= CONTEXT_CHAR_BUDGET) {
+  const keepRecentTurns = options?.keepRecentTurns ?? (codingContext ? 10 : 8);
+  const charBudget = codingContext ? CODING_CONTEXT_CHAR_BUDGET : CONTEXT_CHAR_BUDGET;
+  if (pruned.length <= keepRecentTurns && totalChars <= charBudget) {
     return {
       messages: pruned,
       compressedTurnsCount: 0,
@@ -35,9 +45,10 @@ export function compactHarnessMessages(
   }
 
   const compressed = compressConversationContext(pruned, {
-    keepRecentTurns: options?.keepRecentTurns ?? 8,
+    keepRecentTurns,
     maxOlderSummaryChars: 2200,
-    maxRecentToolChars: TOOL_RESULT_SOFT_LIMIT
+    maxRecentToolChars: toolLimit,
+    domain: options?.domain
   });
 
   const preservedCommands = pruned

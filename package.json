@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/security/auth-verify.test.ts src/lib/security/static-guard.test.ts src/lib/security/connector-tokens.test.ts src/lib/security/ssrf.test.ts src/lib/tools/confirm-policy.test.ts src/server/orchestrator/orchestrator.test.ts src/server/auth-gateway.test.ts src/server/durable-store.test.ts src/server/otp-mail.test.ts src/lib/security/otp.test.ts src/lib/otp-input.test.ts src/harness/harness.test.ts src/server/image-gen.test.ts src/server/image-quota.test.ts src/lib/generated-image-store.test.ts src/lib/network/chat-client.test.ts firestore.rules.test.ts"
+    "test": "tsx --test src/lib/security/auth-verify.test.ts src/lib/security/static-guard.test.ts src/lib/security/connector-tokens.test.ts src/lib/security/ssrf.test.ts src/lib/tools/confirm-policy.test.ts src/server/orchestrator/orchestrator.test.ts src/server/auth-gateway.test.ts src/server/durable-store.test.ts src/server/otp-mail.test.ts src/lib/security/otp.test.ts src/lib/otp-input.test.ts src/harness/harness.test.ts src/server/image-gen.test.ts src/server/image-quota.test.ts src/server/skills/skillRegistry.test.ts src/lib/generated-image-store.test.ts src/lib/network/chat-client.test.ts firestore.rules.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.0",

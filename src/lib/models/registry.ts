@@ -1884,11 +1884,15 @@ export async function invokeSpecialistWithFailover(params: {
     previousGateway = route.provider;
 
     let turnMessages = params.messages;
-    if (switchingGateways || params.messages.length > 6) {
+    const codingContext =
+      params.decision.domain === 'coding_backend' || params.decision.domain === 'ui_design_frontend';
+    const keepRecentTurns = codingContext ? 10 : 6;
+    if (switchingGateways || params.messages.length > keepRecentTurns) {
       const compressed = compressConversationContext(params.messages, {
-        keepRecentTurns: 6,
+        keepRecentTurns,
         maxOlderSummaryChars: route.provider === 'groq' ? 1200 : 1800,
-        maxRecentToolChars: route.provider === 'groq' ? 2200 : 3600
+        maxRecentToolChars: codingContext ? 8000 : route.provider === 'groq' ? 2200 : 3600,
+        domain: params.decision.domain
       });
       turnMessages = compressed.messages;
       totalCompressedTurns = Math.max(totalCompressedTurns, compressed.compressedTurnsCount);

@@ -105,15 +105,15 @@ export async function warmOrchestratorClassifier(): Promise<void> {
 const DOMAIN_PATTERNS: Record<TaskDomain, { strong: RegExp; moderate: RegExp }> = {
   coding_backend: {
     strong:
-      /```[\s\S]*```|\b(typescript|javascript|python|rust|golang|postgres|postgresql|mysql|sqlite|sql|redis|docker|kubernetes|express|fastify|nextjs|prisma|drizzle|graphql|rest\s*api|endpoint|middleware|algorithm|binary\s*tree|dynamic\s*programming|refactor|stack\s*trace|traceback|segfault|compile|tsconfig|package\.json|async\s+function|unit\s*test|vitest|pytest|jest|bug\s*fix|regex|webhook|oauth2?|jwt|backend|microservice|database\s*schema|migration)\b|(?:^\s*(?:import|export|const|let|async\s+function|def|class|interface|type|SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE)\b)/im,
+      /```[\s\S]*```|\b(typescript|javascript|python|rust|golang|postgres|postgresql|mysql|sqlite|sql|redis|docker|kubernetes|express|fastify|nextjs|prisma|drizzle|graphql|rest\s*api|endpoint|middleware|algorithm|binary\s*tree|dynamic\s*programming|refactor|stack\s*trace|traceback|segfault|compile|tsconfig|package\.json|async\s+function|unit\s*test|vitest|pytest|jest|bug\s*fix|regex|webhook|oauth2?|jwt|backend|microservice|database\s*schema|migration|fix\s+(?:the\s+)?api|api\s+(?:fix|error|bug)|debug\s+(?:this|the)|server\s+error)\b|(?:^\s*(?:import|export|const|let|async\s+function|def|class|interface|type|SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE)\b)/im,
     moderate:
-      /\b(code|coding|program|function|method|class|interface|script|debug|fix\s+this|error|exception|api|server|route|query|json|parse|cli|bash|shell|npm|git|code\s+kor|bania\s+dao)\b/i
+      /\b(code|coding|program|function|method|class|interface|script|debug|fix\s+this|error|exception|api|server|route|query|json|parse|cli|bash|shell|npm|git|code\s+kor|code\s+koro|bania\s+dao|thik\s+kor|thik\s+koro|bug\s+fix\s+kor|api\s+bania|server\s+bania)\b/i
   },
   ui_design_frontend: {
     strong:
-      /\b(react|tsx|jsx|tailwind|css|scss|html5?|figma|responsive\s+layout|landing\s+page|dashboard\s+ui|hero\s+section|sidebar|navbar|modal|card\s+component|animation|framer\s+motion|three\.js|webgl|canvas|svg|dark\s*mode|design\s+system|color\s+palette|typography|accessibility|aria|flexbox|css\s+grid|frontend|ui\/ux|ui\s+design|mockup|component)\b/i,
+      /\b(react|tsx|jsx|tailwind|css|scss|html5?|figma|responsive\s+layout|landing\s+page|dashboard(?:\s+ui)?|hero\s+section|sidebar|navbar|nav\s*bar|modal|card\s+component|animation|framer\s+motion|three\.js|webgl|canvas|svg|dark\s*mode|design\s+system|color\s+palette|typography|accessibility|aria|flexbox|css\s+grid|frontend|ui\/ux|ui\s+design|mockup|component|build\s+a\s+nav(?:bar)?|design\s+a\s+dashboard|ui\s+banao|navbar\s+banao|dashboard\s+design|frontend\s+banao|design\s+kor(?:o)?)\b/i,
     moderate:
-      /\b(ui|ux|layout|button|form|input|theme|style|css|grid|hover|transition|badge|icon|visual|page)\b/i
+      /\b(ui|ux|layout|button|form|input|theme|style|css|grid|hover|transition|badge|icon|visual|page|design|banao|banan)\b/i
   },
   deep_reasoning_security: {
     strong:

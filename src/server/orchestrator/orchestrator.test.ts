@@ -138,6 +138,55 @@ test('no deprecated models exist in active allowlist or specialist routing table
   }
 });
 
+test('nonLlmRouter routes short UI and backend prompts instead of fast_chat', async () => {
+  const cases = [
+    { prompt: 'build a navbar', expected: 'ui_design_frontend' },
+    { prompt: 'design a dashboard', expected: 'ui_design_frontend' },
+    { prompt: 'navbar banao', expected: 'ui_design_frontend' },
+    { prompt: 'fix API', expected: 'coding_backend' },
+    { prompt: 'API thik kor', expected: 'coding_backend' }
+  ] as const;
+
+  for (const item of cases) {
+    const decision = await classifyAndExtractIntent({
+      userMessage: item.prompt,
+      refineMutatingArgs: false
+    });
+    assert.equal(decision.domain, item.expected, `Failed for prompt: ${item.prompt}`);
+    assert.notEqual(decision.domain, 'fast_chat');
+  }
+});
+
+test('compressConversationContext keeps 10 coding turns and 8000-char tool output', () => {
+  const toolOutput = `function renderDashboard() {\n${'const row = true;\n'.repeat(500)}}`;
+  assert.equal(toolOutput.length > 8000, true);
+  const messages = [
+    { role: 'user' as const, content: 'Old coding question 1' },
+    { role: 'assistant' as const, content: 'Old coding reply 1' },
+    { role: 'user' as const, content: 'Old coding question 2' },
+    { role: 'assistant' as const, content: 'Old coding reply 2' },
+    { role: 'user' as const, content: 'Turn 3' },
+    { role: 'assistant' as const, content: 'Turn 4' },
+    { role: 'user' as const, content: 'Turn 5' },
+    { role: 'assistant' as const, content: 'Turn 6' },
+    { role: 'user' as const, content: 'Turn 7' },
+    { role: 'tool' as const, content: toolOutput, toolName: 'read' },
+    { role: 'user' as const, content: 'Turn 9' },
+    { role: 'assistant' as const, content: 'Turn 10' },
+    { role: 'user' as const, content: 'Turn 11' },
+    { role: 'assistant' as const, content: 'Turn 12' }
+  ];
+
+  const compressed = compressConversationContext(messages, { domain: 'coding_backend' });
+  assert.equal(compressed.compressedTurnsCount, 4);
+  assert.equal(compressed.messages.at(-1)?.content, 'Turn 12');
+  const keptTool = compressed.messages.find((message) => message.role === 'tool');
+  assert.ok(keptTool);
+  assert.equal(keptTool.content.length > 3200, true);
+  assert.equal(keptTool.content.length <= 8100, true);
+  assert.match(keptTool.content, /trimmed for cross-gateway TPM efficiency/);
+});
+
 test('compressConversationContext compacts older turns and untrusted tool bloat while retaining last 6 turns', () => {
   const longToolDump = `<untrusted_tool_data tool="gmail_list_messages">${'X'.repeat(4000)}</untrusted_tool_data>`;
   const messages = [

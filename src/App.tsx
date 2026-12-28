@@ -80,6 +80,7 @@ import { LegalHub } from './components/legal/LegalHub.jsx';
 import { LegalSecurityModal, LegalTabId } from './components/LegalSecurityModal.tsx';
 import { ModelSelectorModal } from './components/ModelSelectorModal.tsx';
 import { OtpVerificationPanel } from './components/OtpVerificationPanel.tsx';
+import { GeneratedImageCard, GeneratedImageSkeleton } from './components/GeneratedImageCard.tsx';
 import { PryzmiumLogo } from './components/PryzmiumLogo.tsx';
 import { useLegalStore } from './store/useLegalStore.js';
 import {
@@ -403,6 +404,7 @@ interface MessageToolStatusItem {
 }
 
 const KNOWN_AGENT_TOOL_RISK: Record<string, 'read' | 'write' | 'destructive'> = {
+  generate_image: 'read',
   get_current_time: 'read',
   web_fetch_summary: 'read',
   google_search_grounding: 'read',
@@ -1660,6 +1662,9 @@ function VirtualizedChatMessageRow({
             onCopy
           })}
 
+          {Array.isArray(msg.generatedImages) &&
+            msg.generatedImages.map((image) => <GeneratedImageCard key={image.imageId} image={image} />)}
+
           {linkedAction && (
             <ConfirmActionCard
               action={linkedAction}
@@ -2599,7 +2604,8 @@ export default function App() {
               : {}),
             ...(raw.orchestratorMeta || localMatch?.orchestratorMeta
               ? { orchestratorMeta: raw.orchestratorMeta || localMatch?.orchestratorMeta }
-              : {})
+              : {}),
+            ...(localMatch?.generatedImages ? { generatedImages: localMatch.generatedImages } : {})
           } as ChatMessageDoc;
         });
         list.sort((a, b) => (a.messageId > b.messageId ? 1 : -1));
@@ -2607,6 +2613,47 @@ export default function App() {
           setMessages(list);
           localData.messagesByChat[activeChatId] = list;
           saveLocalVault(uid, localData);
+          void getDocs(collection(db, 'users', uid, 'chats', activeChatId, 'generatedImages'))
+            .then((imageSnap) => {
+              const byMessage = new Map<string, NonNullable<ChatMessageDoc['generatedImages']>>();
+              for (const imageDoc of imageSnap.docs) {
+                const rawImage = imageDoc.data() as {
+                  imageId?: string;
+                  messageId?: string;
+                  prompt?: string;
+                  mimeType?: string;
+                  dataUri?: string;
+                };
+                if (
+                  !rawImage.messageId ||
+                  !rawImage.imageId ||
+                  typeof rawImage.dataUri !== 'string' ||
+                  !rawImage.dataUri.startsWith('data:image/') ||
+                  rawImage.dataUri.length > 820_000
+                ) {
+                  continue;
+                }
+                const current = byMessage.get(rawImage.messageId) || [];
+                current.push({
+                  imageId: rawImage.imageId,
+                  prompt: String(rawImage.prompt || 'Generated image').slice(0, 800),
+                  mimeType: String(rawImage.mimeType || 'image/jpeg'),
+                  dataUri: rawImage.dataUri
+                });
+                byMessage.set(rawImage.messageId, current);
+              }
+              if (byMessage.size === 0) return;
+              setMessages((prev) =>
+                prev.map((message) =>
+                  byMessage.has(message.messageId)
+                    ? { ...message, generatedImages: byMessage.get(message.messageId) }
+                    : message
+                )
+              );
+            })
+            .catch(() => {
+              // Keep any locally cached images if the image collection cannot be read.
+            });
         } else {
           const cachedMsgs = localData.messagesByChat[activeChatId];
           setMessages(cachedMsgs && cachedMsgs.length > 0 ? cachedMsgs : []);
@@ -3623,7 +3670,26 @@ export default function App() {
           ? data.thinkingSummary.trim()
           : liveActivityRunRef.current?.thinkingSummary;
 
-      const cleanReply = sanitizeAssistantOutput(String(data.reply || 'Done.')).slice(0, 15000);
+      const cleanReply = sanitizeAssistantOutput(String(data.reply || 'Done.'))
+        .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, '[image omitted]')
+        .slice(0, 15000);
+      const generatedImages = Array.isArray(data.generatedImages)
+        ? data.generatedImages
+            .filter(
+              (image: { imageId?: unknown; dataUri?: unknown; mimeType?: unknown; prompt?: unknown }) =>
+                typeof image?.imageId === 'string' &&
+                typeof image?.dataUri === 'string' &&
+                image.dataUri.startsWith('data:image/') &&
+                image.dataUri.length <= 820_000
+            )
+            .slice(0, 4)
+            .map((image: { imageId: string; prompt?: string; mimeType?: string; dataUri: string }) => ({
+              imageId: image.imageId.slice(0, 128),
+              prompt: String(image.prompt || 'Generated image').slice(0, 800),
+              mimeType: String(image.mimeType || 'image/jpeg').slice(0, 40),
+              dataUri: image.dataUri
+            }))
+        : [];
 
       const assistantMsgObj: ChatMessageDoc = {
         messageId: assistantMsgId,
@@ -3637,6 +3703,7 @@ export default function App() {
         ...(parsedOrchestratorMeta ? { orchestratorMeta: parsedOrchestratorMeta } : {}),
         ...(finalActivitySteps.length > 0 ? { activitySteps: finalActivitySteps } : {}),
         ...(finalThinkingSummary ? { thinkingSummary: finalThinkingSummary } : {}),
+        ...(generatedImages.length > 0 ? { generatedImages } : {}),
         activityRunId: finalRunId
       };
 
@@ -3719,6 +3786,19 @@ export default function App() {
             doc(db, 'users', uid, 'chats', targetChatId, 'messages', assistantMsgId),
             baseAssistantPayload
           );
+
+          for (const image of generatedImages) {
+            await setDoc(doc(db, 'users', uid, 'chats', targetChatId, 'generatedImages', image.imageId), {
+              imageId: image.imageId,
+              uid,
+              chatId: targetChatId,
+              messageId: assistantMsgId,
+              prompt: image.prompt,
+              mimeType: image.mimeType,
+              dataUri: image.dataUri,
+              createdAt: serverTimestamp()
+            });
+          }
 
           if (profile) {
             const today = getTodayUtcString();
@@ -6853,6 +6933,10 @@ export default function App() {
               {(isRunningAgent || chatBannerError) && (
                 <div className="px-3.5 sm:px-6 pb-3">
                   <div className="mx-auto max-w-3xl space-y-2.5">
+                    {isRunningAgent &&
+                      liveActivityRun?.steps.some(
+                        (step) => step.status === 'running' && /generate_image/i.test(`${step.title} ${step.detail || ''}`)
+                      ) && <GeneratedImageSkeleton />}
                     {isRunningAgent && (
                       <AgentActivityTimeline
                         mode="live"

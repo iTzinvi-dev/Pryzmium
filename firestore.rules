@@ -446,6 +446,54 @@ service cloud.firestore {
             && existing().uid == request.auth.uid;
         }
 
+        match /generatedImages/{imageId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(imageId)
+            && existing().uid == request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
+          allow list: if isVerifiedOwner(userId)
+            && existing().uid == request.auth.uid;
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(imageId)
+            && incoming().keys().hasOnly([
+              'imageId',
+              'uid',
+              'chatId',
+              'messageId',
+              'prompt',
+              'mimeType',
+              'dataUri',
+              'createdAt'
+            ])
+            && incoming().imageId == imageId
+            && incoming().uid == request.auth.uid
+            && incoming().uid == userId
+            && incoming().chatId == chatId
+            && incoming().messageId is string
+            && isValidId(incoming().messageId)
+            && incoming().prompt is string
+            && incoming().prompt.size() >= 1
+            && incoming().prompt.size() <= 800
+            && incoming().mimeType is string
+            && (incoming().mimeType == 'image/jpeg' || incoming().mimeType == 'image/png' || incoming().mimeType == 'image/webp')
+            && incoming().dataUri is string
+            && incoming().dataUri.size() >= 32
+            && incoming().dataUri.size() <= 820000
+            && incoming().dataUri.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
+          allow update: if false;
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(imageId)
+            && existing().uid == request.auth.uid;
+        }
+
         match /activityRuns/{runId} {
           allow get: if isVerifiedOwner(userId)
             && isValidId(userId)

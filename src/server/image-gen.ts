@@ -1,0 +1,288 @@
+import https from 'node:https';
+import net from 'node:net';
+import { resolvePublicHttpsTarget } from '../lib/security/ssrf.ts';
+
+export type ImageAspectRatio = '1:1' | '16:9' | '9:16';
+
+export interface GeneratedImagePayload {
+  imageId: string;
+  prompt: string;
+  aspectRatio: ImageAspectRatio;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  dataUri: string;
+  provider: 'cloudflare' | 'pollinations';
+}
+
+const MAX_IMAGE_BYTES = 600_000;
+const MAX_DATA_URI_CHARS = 820_000;
+const FETCH_TIMEOUT_MS = 25_000;
+const ALLOWED_IMAGE_HOSTS = new Set(['gen.pollinations.ai', 'image.pollinations.ai']);
+
+const ASPECT_SIZES: Record<ImageAspectRatio, { width: number; height: number }> = {
+  '1:1': { width: 1024, height: 1024 },
+  '16:9': { width: 1280, height: 720 },
+  '9:16': { width: 720, height: 1280 }
+};
+
+export function normalizeImagePrompt(raw: unknown): string {
+  const prompt = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+  if (prompt.length < 1) {
+    throw new Error('An image prompt is required.');
+  }
+  if (prompt.length > 800) {
+    throw new Error('Image prompt must be 800 characters or fewer.');
+  }
+  return prompt;
+}
+
+export function normalizeAspectRatio(raw: unknown): ImageAspectRatio {
+  if (raw === '16:9' || raw === '9:16' || raw === '1:1') return raw;
+  return '1:1';
+}
+
+export function normalizeImageSteps(raw: unknown): number {
+  const steps = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(steps)) return 4;
+  return Math.min(8, Math.max(1, Math.round(steps)));
+}
+
+function detectImageMime(bytes: Buffer): GeneratedImagePayload['mimeType'] | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return 'image/png';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function toSafeImageDataUri(bytes: Buffer): { mimeType: GeneratedImagePayload['mimeType']; dataUri: string } {
+  if (bytes.length < 32) {
+    throw new Error('Image provider returned an empty image.');
+  }
+  if (bytes.length > MAX_IMAGE_BYTES) {
+    throw new Error('Generated image exceeded the size limit.');
+  }
+  const mimeType = detectImageMime(bytes);
+  if (!mimeType) {
+    throw new Error('Image provider returned an unsupported image type.');
+  }
+  const dataUri = `data:${mimeType};base64,${bytes.toString('base64')}`;
+  if (dataUri.length > MAX_DATA_URI_CHARS) {
+    throw new Error('Generated image exceeded the size limit.');
+  }
+  return { mimeType, dataUri };
+}
+
+function cloudflareConfigured(): boolean {
+  return Boolean((process.env.CLOUDFLARE_ACCOUNT_ID || '').trim() && (process.env.CLOUDFLARE_API_TOKEN || '').trim());
+}
+
+async function readResponseBytes(response: Response, maxBytes: number): Promise<Buffer> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const fallback = Buffer.from(await response.arrayBuffer());
+    if (fallback.length > maxBytes) throw new Error('Generated image exceeded the size limit.');
+    return fallback;
+  }
+  const chunks: Buffer[] = [];
+  let received = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunk = Buffer.from(value);
+    received += chunk.length;
+    if (received > maxBytes) {
+      await reader.cancel();
+      throw new Error('Generated image exceeded the size limit.');
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function generateWithCloudflare(params: {
+  prompt: string;
+  aspectRatio: ImageAspectRatio;
+  steps: number;
+  abortSignal?: AbortSignal;
+}): Promise<Buffer> {
+  const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  const token = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  const size = ASPECT_SIZES[params.aspectRatio];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  params.abortSignal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          prompt: params.prompt,
+          steps: params.steps,
+          width: size.width,
+          height: size.height
+        }),
+        signal: controller.signal,
+        redirect: 'error'
+      }
+    );
+    const bytes = await readResponseBytes(response, MAX_IMAGE_BYTES + 64_000);
+    if (!response.ok) {
+      throw new Error(`Cloudflare image generation failed with HTTP ${response.status}.`);
+    }
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const parsed = JSON.parse(bytes.toString('utf8')) as {
+        success?: boolean;
+        result?: { image?: string };
+        errors?: Array<{ message?: string }>;
+      };
+      const image = parsed.result?.image;
+      if (!parsed.success || typeof image !== 'string' || !image) {
+        throw new Error(parsed.errors?.[0]?.message || 'Cloudflare image generation returned no image.');
+      }
+      return Buffer.from(image, 'base64');
+    }
+    return bytes;
+  } finally {
+    clearTimeout(timer);
+    params.abortSignal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function fetchAllowedImageBytes(
+  rawUrl: string,
+  headers: Record<string, string>,
+  abortSignal?: AbortSignal
+): Promise<Buffer> {
+  const target = await resolvePublicHttpsTarget(rawUrl);
+  if (!ALLOWED_IMAGE_HOSTS.has(target.hostname)) {
+    throw new Error('Image host is not allowed.');
+  }
+  const ip = target.addresses[0];
+  const hostnameIsIp = net.isIP(target.hostname) !== 0;
+  const path = `${target.url.pathname || '/'}${target.url.search}`;
+
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        host: ip,
+        servername: hostnameIsIp ? undefined : target.hostname,
+        method: 'GET',
+        path,
+        timeout: FETCH_TIMEOUT_MS,
+        rejectUnauthorized: true,
+        headers: {
+          Host: hostnameIsIp ? ip : target.hostname,
+          Accept: 'image/jpeg,image/png,image/webp',
+          'User-Agent': 'PryzmiumImageFetch/1.0',
+          ...headers
+        }
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          reject(new Error('Image redirects are blocked.'));
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          reject(
+            new Error(
+              status === 402
+                ? 'Image provider rate limit reached. Retry shortly, or set CLOUDFLARE_API_TOKEN or POLLINATIONS_API_KEY.'
+                : `Image provider failed with HTTP ${status}.`
+            )
+          );
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let received = 0;
+        res.on('data', (chunk: Buffer) => {
+          received += chunk.length;
+          if (received > MAX_IMAGE_BYTES) {
+            req.destroy();
+            res.destroy();
+            reject(new Error('Generated image exceeded the size limit.'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => resolve(Buffer.concat(chunks)));
+        res.on('error', () => reject(new Error('Image response read failed.')));
+      }
+    );
+    const onAbort = () => {
+      req.destroy();
+      reject(new Error('Image generation was aborted.'));
+    };
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('Image generation timed out.'));
+    });
+    req.on('error', (err) => reject(err));
+    req.end();
+  });
+}
+
+let pollinationsFetcher = fetchPollinationsImage;
+
+export function setPollinationsFetcherForTest(
+  fetcher: ((params: { prompt: string; aspectRatio: ImageAspectRatio; abortSignal?: AbortSignal }) => Promise<Buffer>) | null
+): void {
+  pollinationsFetcher = fetcher || fetchPollinationsImage;
+}
+
+async function fetchPollinationsImage(params: {
+  prompt: string;
+  aspectRatio: ImageAspectRatio;
+  abortSignal?: AbortSignal;
+}): Promise<Buffer> {
+  const size = ASPECT_SIZES[params.aspectRatio];
+  const encoded = encodeURIComponent(params.prompt);
+  const apiKey = (process.env.POLLINATIONS_API_KEY || '').trim();
+  const url = apiKey
+    ? `https://gen.pollinations.ai/image/${encoded}?width=${size.width}&height=${size.height}&nologo=true`
+    : `https://image.pollinations.ai/prompt/${encoded}?width=${size.width}&height=${size.height}&nologo=true`;
+  const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+  return fetchAllowedImageBytes(url, headers, params.abortSignal);
+}
+
+export async function generateImage(params: {
+  prompt: unknown;
+  aspectRatio?: unknown;
+  steps?: unknown;
+  abortSignal?: AbortSignal;
+}): Promise<GeneratedImagePayload> {
+  const prompt = normalizeImagePrompt(params.prompt);
+  const aspectRatio = normalizeAspectRatio(params.aspectRatio);
+  const steps = normalizeImageSteps(params.steps);
+  const provider = cloudflareConfigured() ? 'cloudflare' : 'pollinations';
+  const bytes =
+    provider === 'cloudflare'
+      ? await generateWithCloudflare({ prompt, aspectRatio, steps, abortSignal: params.abortSignal })
+      : await pollinationsFetcher({ prompt, aspectRatio, abortSignal: params.abortSignal });
+  const safe = toSafeImageDataUri(bytes);
+  return {
+    imageId: `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    prompt,
+    aspectRatio,
+    mimeType: safe.mimeType,
+    dataUri: safe.dataUri,
+    provider
+  };
+}

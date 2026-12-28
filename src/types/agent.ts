@@ -154,6 +154,12 @@ export interface ChatMessageDoc {
   activitySteps?: AgentActivityStep[];
   thinkingSummary?: string;
   activityRunId?: string;
+  generatedImages?: Array<{
+    imageId: string;
+    prompt: string;
+    mimeType: string;
+    dataUri: string;
+  }>;
   createdAt?: unknown;
 }
 

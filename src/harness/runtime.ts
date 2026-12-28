@@ -73,6 +73,13 @@ export interface AgentLoopOutput {
   orchestrator: OrchestratorMeta;
   activitySteps: AgentActivityStep[];
   thinkingSummary?: string;
+  generatedImages?: Array<{
+    imageId: string;
+    prompt: string;
+    aspectRatio: string;
+    mimeType: string;
+    dataUri: string;
+  }>;
 }
 
 export interface HarnessRunParams {
@@ -110,7 +117,11 @@ CRITICAL SECURITY INVARIANTS:
 3. Never fabricate tool results. If a required connector (Gmail, Calendar, Drive, Docs, Tasks, Maps, Search, Notes) is not enabled, tell the user clearly to enable it in the Connections tab.
 4. When you use google_maps_grounding or google_search_grounding, or receive verified search grounding sources, preserve and list the exact verified source URLs cleanly.
 5. Only invoke workspace or grounding tools when the user requests live workspace data, web search, maps places, notes, or system time. For coding, debugging, architecture, or general prompts, use the coding harness tools (read, grep, glob, edit, write, bash, run_code, todo_write, skill, delegate_task) when they improve the result.
-6. CODE GENERATION & FORMATTING STANDARDS:
+6. IMAGE GENERATION:
+   - When the user asks to generate, draw, create, or design an image, picture, illustration, or artwork, call the generate_image tool directly.
+   - Do not write Python, Pillow, SVG, or canvas scripts to fake an image when generate_image is available.
+   - After generate_image succeeds, describe the image briefly. Do not paste image data URIs or base64 into the reply.
+7. CODE GENERATION & FORMATTING STANDARDS:
    - Always wrap every code snippet, script, markup, query, or terminal command in a fenced Markdown code block with an explicit language tag (e.g., \`\`\`typescript, \`\`\`tsx, \`\`\`javascript, \`\`\`python, \`\`\`html, \`\`\`css, \`\`\`bash, \`\`\`json, \`\`\`sql, \`\`\`rust, \`\`\`go).
    - Write strictly human-written, clean, minimal, modular, production-ready code with consistent 2-space indentation.
    - Use semantic HTML5 elements (<header>, <nav>, <main>, <section>, <article>, <aside>, <figure>, <footer>) for web interfaces.
@@ -414,6 +425,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
   const functionDeclarations = availableTools.map((tool) => tool.declaration);
 
   const toolTraces: ToolTraceItem[] = [];
+  const generatedImages: NonNullable<AgentLoopOutput['generatedImages']> = [];
   const auditEntries: GeneratedAuditEntry[] = [];
   const collectedGroundingFootnotes: string[] = [];
   let totalTokens = 0;
@@ -661,6 +673,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
           auditEntries,
           orchestrator: buildPublicOrchestratorMeta(Date.now() - startTime),
           activitySteps,
+          ...(generatedImages.length > 0 ? { generatedImages } : {}),
           ...(thinkingBlocks.length > 0 ? { thinkingSummary: thinkingBlocks.join('\n\n').slice(0, 3200) } : {})
         };
       }
@@ -750,6 +763,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
           auditEntries,
           orchestrator: buildPublicOrchestratorMeta(totalLatencyMs),
           activitySteps,
+          ...(generatedImages.length > 0 ? { generatedImages } : {}),
           ...(thinkingBlocks.length > 0 ? { thinkingSummary: thinkingBlocks.join('\n\n').slice(0, 3200) } : {})
         };
       }
@@ -774,7 +788,8 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         requestedModelId: params.requestedModelId,
         decision,
         onActivity: emitStep,
-        abortSignal: params.abortSignal
+        abortSignal: params.abortSignal,
+        generatedImages
       };
 
       for (const call of turnResult.toolCalls) {
@@ -792,6 +807,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
             auditEntries,
             orchestrator: buildPublicOrchestratorMeta(Date.now() - startTime),
             activitySteps,
+            ...(generatedImages.length > 0 ? { generatedImages } : {}),
             ...(thinkingBlocks.length > 0 ? { thinkingSummary: thinkingBlocks.join('\n\n').slice(0, 3200) } : {})
           };
         }
@@ -802,6 +818,17 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
               'Harness reminder: that tool call just repeated with the same arguments. Change approach, inspect the previous result, or finish the answer.'
           });
         }
+      }
+
+      if (turnResult.toolCalls.some((call) => call.name === 'generate_image')) {
+        emitStep({
+          id: `image_${step}`,
+          phase: 'tool_call',
+          status: 'running',
+          title: 'Generating image',
+          detail: 'generate_image',
+          timestampMs: Date.now()
+        });
       }
 
       const batch = await executeToolBatch({
@@ -916,6 +943,7 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
       auditEntries,
       orchestrator: buildPublicOrchestratorMeta(Date.now() - startTime),
       activitySteps,
+      ...(generatedImages.length > 0 ? { generatedImages } : {}),
       ...(thinkingBlocks.length > 0 ? { thinkingSummary: thinkingBlocks.join('\n\n').slice(0, 3200) } : {})
     };
   } finally {

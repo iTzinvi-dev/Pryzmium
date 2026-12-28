@@ -48,6 +48,13 @@ export interface HarnessToolContext extends ToolExecutionContext {
   requestedModelId: string;
   decision: OrchestrationDecision;
   onActivity?: (step: AgentActivityStep) => void;
+  generatedImages?: Array<{
+    imageId: string;
+    prompt: string;
+    aspectRatio: string;
+    mimeType: string;
+    dataUri: string;
+  }>;
 }
 
 export type SessionEventType =

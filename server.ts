@@ -1794,6 +1794,9 @@ app.use((req, res, next) => {
         orchestrator: result.orchestrator,
         activitySteps: result.activitySteps,
         ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
+        ...(result.generatedImages && result.generatedImages.length > 0
+          ? { generatedImages: result.generatedImages }
+          : {}),
         quota: {
           ...quota,
           requestsToday: updatedSnapshot.requestsToday,
@@ -1999,6 +2002,9 @@ app.use((req, res, next) => {
         orchestrator: result.orchestrator,
         activitySteps: result.activitySteps,
         ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
+        ...(result.generatedImages && result.generatedImages.length > 0
+          ? { generatedImages: result.generatedImages }
+          : {}),
         quota: {
           ...quota,
           requestsToday: updatedSnapshot.requestsToday,

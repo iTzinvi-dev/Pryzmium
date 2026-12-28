@@ -68,6 +68,13 @@ function verifyDirtyDozenAssertions() {
     {
       name: '10. ChatMessage optional activitySummary enforces string type and 12000 char cap',
       pass: rules.includes("(!('activitySummary' in data) || (data.activitySummary is string && data.activitySummary.size() <= 12000))")
+    },
+    {
+      name: '11. Generated images stay in a size-capped owner subcollection',
+      pass:
+        rules.includes('match /generatedImages/{imageId}') &&
+        rules.includes('incoming().dataUri.size() <= 820000') &&
+        rules.includes("incoming().dataUri.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')")
     }
   ];
 

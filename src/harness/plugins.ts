@@ -20,6 +20,7 @@ import {
   writeScratchFile
 } from './scratch.ts';
 import { executeToolCall } from './tools.ts';
+import { generateImage } from '../server/image-gen.ts';
 import { getOrCreateSessionLog } from './session.ts';
 import { getSessionPlan, setSessionPlan, setSessionTodos } from './state.ts';
 import { HARNESS_SKILLS, listSkillCatalog, loadSkill } from './skills.ts';
@@ -859,6 +860,81 @@ function codingPlugin(): { name: string; inject: string[]; apply(ctx: HarnessCon
   };
 }
 
+function imagePlugin(): { name: string; inject: string[]; apply(ctx: HarnessContext): void } {
+  return {
+    name: 'image-generation',
+    inject: ['tools'],
+    apply(ctx) {
+      const registry = ctx.get<ToolRegistry>('tools');
+      registry.register({
+        name: 'generate_image',
+        description:
+          'Generate an image from a text prompt. Use this when the user asks to generate, draw, or create a picture.',
+        risk: 'read',
+        connector: 'harness',
+        timeoutMs: 45_000,
+        parallelSafe: false,
+        zodSchema: z.object({
+          prompt: z.string().min(1).max(800),
+          aspectRatio: z.enum(['1:1', '16:9', '9:16']).optional(),
+          steps: z.number().int().min(1).max(8).optional()
+        }),
+        declaration: {
+          name: 'generate_image',
+          description:
+            'Generate an image from a text prompt. Call this directly when the user asks to generate, draw, or create an image.',
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              prompt: {
+                type: Type.STRING,
+                description: 'Detailed description of the image to generate.'
+              },
+              aspectRatio: {
+                type: Type.STRING,
+                description: 'Optional aspect ratio: 1:1, 16:9, or 9:16.'
+              },
+              steps: {
+                type: Type.NUMBER,
+                description: 'Optional generation steps from 1 to 8.'
+              }
+            },
+            required: ['prompt']
+          }
+        },
+        summarizeArgs: (args) => `Generate image: ${String(args.prompt || '').slice(0, 80)}`,
+        execute: async (args, toolCtx) => {
+          const image = await generateImage({
+            prompt: args.prompt,
+            aspectRatio: args.aspectRatio,
+            steps: args.steps,
+            abortSignal: toolCtx.abortSignal
+          });
+          toolCtx.generatedImages?.push({
+            imageId: image.imageId,
+            prompt: image.prompt,
+            aspectRatio: image.aspectRatio,
+            mimeType: image.mimeType,
+            dataUri: image.dataUri
+          });
+          return {
+            ok: true,
+            data: {
+              imageId: image.imageId,
+              prompt: image.prompt,
+              aspectRatio: image.aspectRatio,
+              mimeType: image.mimeType,
+              provider: image.provider,
+              note: 'The image is shown to the user. Do not repeat image bytes or data URIs.'
+            },
+            auditSummary: `Generated an image for "${image.prompt.slice(0, 80)}"`
+          };
+        }
+      });
+    }
+  };
+}
+
 function workspacePlugin(connectedProviders: ConnectorId[]): {
   name: string;
   inject: string[];
@@ -969,6 +1045,7 @@ export function selectHarnessTools(params: {
       if (codingTool && !connected.has('code')) return false;
       return true;
     }
+    if (tool.name === 'generate_image') return true;
     if (!connected.has(tool.connector)) return false;
     if (params.domain === 'coding_backend' || params.domain === 'ui_design_frontend') {
       return (
@@ -979,7 +1056,12 @@ export function selectHarnessTools(params: {
       );
     }
     if (params.domain === 'fast_chat') {
-      return tool.connector === 'system' || tool.name === 'skill' || tool.name === 'todo_write';
+      return (
+        tool.connector === 'system' ||
+        tool.name === 'skill' ||
+        tool.name === 'todo_write' ||
+        tool.name === 'generate_image'
+      );
     }
     return true;
   });
@@ -997,8 +1079,9 @@ export async function mountDefaultPlugins(
   await ctx.plugin(planPlugin());
   await ctx.plugin(skillPlugin());
   await ctx.plugin(scratchPlugin());
-  await ctx.plugin(codingPlugin());
-  await ctx.plugin(workspacePlugin(connectedProviders));
+    await ctx.plugin(codingPlugin());
+    await ctx.plugin(imagePlugin());
+    await ctx.plugin(workspacePlugin(connectedProviders));
   return registry;
 }
 

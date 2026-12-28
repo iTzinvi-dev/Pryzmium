@@ -459,32 +459,77 @@ service cloud.firestore {
             && isValidId(userId)
             && isValidId(chatId)
             && isValidId(imageId)
-            && incoming().keys().hasOnly([
-              'imageId',
-              'uid',
-              'chatId',
-              'messageId',
-              'prompt',
-              'mimeType',
-              'dataUri',
-              'createdAt'
-            ])
-            && incoming().imageId == imageId
             && incoming().uid == request.auth.uid
             && incoming().uid == userId
             && incoming().chatId == chatId
-            && incoming().messageId is string
-            && isValidId(incoming().messageId)
-            && incoming().prompt is string
-            && incoming().prompt.size() >= 1
-            && incoming().prompt.size() <= 800
-            && incoming().mimeType is string
-            && (incoming().mimeType == 'image/jpeg' || incoming().mimeType == 'image/png' || incoming().mimeType == 'image/webp')
-            && incoming().dataUri is string
-            && incoming().dataUri.size() >= 32
-            && incoming().dataUri.size() <= 820000
-            && incoming().dataUri.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+            && incoming().imageId == imageId
             && incoming().createdAt == request.time
+            && (
+              (
+                incoming().keys().hasOnly([
+                  'imageId',
+                  'uid',
+                  'chatId',
+                  'messageId',
+                  'prompt',
+                  'mimeType',
+                  'dataUri',
+                  'createdAt'
+                ])
+                && incoming().messageId is string
+                && isValidId(incoming().messageId)
+                && incoming().prompt is string
+                && incoming().prompt.size() >= 1
+                && incoming().prompt.size() <= 800
+                && incoming().mimeType is string
+                && (incoming().mimeType == 'image/jpeg' || incoming().mimeType == 'image/png' || incoming().mimeType == 'image/webp')
+                && incoming().dataUri is string
+                && incoming().dataUri.size() >= 32
+                && incoming().dataUri.size() <= 800000
+                && incoming().dataUri.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+              )
+              || (
+                incoming().keys().hasOnly([
+                  'imageId',
+                  'uid',
+                  'chatId',
+                  'messageId',
+                  'prompt',
+                  'mimeType',
+                  'chunkCount',
+                  'createdAt'
+                ])
+                && incoming().messageId is string
+                && isValidId(incoming().messageId)
+                && incoming().prompt is string
+                && incoming().prompt.size() >= 1
+                && incoming().prompt.size() <= 800
+                && incoming().mimeType is string
+                && (incoming().mimeType == 'image/jpeg' || incoming().mimeType == 'image/png' || incoming().mimeType == 'image/webp')
+                && incoming().chunkCount is int
+                && incoming().chunkCount >= 2
+                && incoming().chunkCount <= 16
+              )
+              || (
+                incoming().keys().hasOnly([
+                  'imageId',
+                  'parentImageId',
+                  'uid',
+                  'chatId',
+                  'chunkIndex',
+                  'data',
+                  'createdAt'
+                ])
+                && incoming().parentImageId is string
+                && isValidId(incoming().parentImageId)
+                && incoming().chunkIndex is int
+                && incoming().chunkIndex >= 0
+                && incoming().chunkIndex <= 15
+                && incoming().data is string
+                && incoming().data.size() >= 1
+                && incoming().data.size() <= 700000
+              )
+            )
             && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId));
           allow update: if false;
           allow delete: if isVerifiedOwner(userId)

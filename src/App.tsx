@@ -81,6 +81,12 @@ import { LegalSecurityModal, LegalTabId } from './components/LegalSecurityModal.
 import { ModelSelectorModal } from './components/ModelSelectorModal.tsx';
 import { OtpVerificationPanel } from './components/OtpVerificationPanel.tsx';
 import { GeneratedImageCard, GeneratedImageSkeleton } from './components/GeneratedImageCard.tsx';
+import {
+  FIRESTORE_IMAGE_INLINE_LIMIT,
+  MAX_DISPLAY_DATA_URI_CHARS,
+  joinImageChunks,
+  splitImageDataUri
+} from './lib/generated-image-store.ts';
 import { PryzmiumLogo } from './components/PryzmiumLogo.tsx';
 import { useLegalStore } from './store/useLegalStore.js';
 import {
@@ -2616,6 +2622,13 @@ export default function App() {
           void getDocs(collection(db, 'users', uid, 'chats', activeChatId, 'generatedImages'))
             .then((imageSnap) => {
               const byMessage = new Map<string, NonNullable<ChatMessageDoc['generatedImages']>>();
+              const chunkDocs = imageSnap.docs
+                .map((imageDoc) => imageDoc.data() as {
+                  parentImageId?: string;
+                  chunkIndex?: number;
+                  data?: string;
+                })
+                .filter((item) => typeof item.parentImageId === 'string' && typeof item.data === 'string');
               for (const imageDoc of imageSnap.docs) {
                 const rawImage = imageDoc.data() as {
                   imageId?: string;
@@ -2623,13 +2636,20 @@ export default function App() {
                   prompt?: string;
                   mimeType?: string;
                   dataUri?: string;
+                  chunkCount?: number;
                 };
+                if (!rawImage.messageId || !rawImage.imageId) continue;
+                let dataUri = typeof rawImage.dataUri === 'string' ? rawImage.dataUri : '';
+                if (!dataUri && typeof rawImage.chunkCount === 'number' && rawImage.chunkCount > 0) {
+                  const parts = chunkDocs
+                    .filter((item) => item.parentImageId === rawImage.imageId)
+                    .sort((a, b) => Number(a.chunkIndex || 0) - Number(b.chunkIndex || 0))
+                    .map((item) => item.data || '');
+                  if (parts.length === rawImage.chunkCount) dataUri = joinImageChunks(parts);
+                }
                 if (
-                  !rawImage.messageId ||
-                  !rawImage.imageId ||
-                  typeof rawImage.dataUri !== 'string' ||
-                  !rawImage.dataUri.startsWith('data:image/') ||
-                  rawImage.dataUri.length > 820_000
+                  !dataUri.startsWith('data:image/') ||
+                  dataUri.length > MAX_DISPLAY_DATA_URI_CHARS
                 ) {
                   continue;
                 }
@@ -2638,7 +2658,7 @@ export default function App() {
                   imageId: rawImage.imageId,
                   prompt: String(rawImage.prompt || 'Generated image').slice(0, 800),
                   mimeType: String(rawImage.mimeType || 'image/jpeg'),
-                  dataUri: rawImage.dataUri
+                  dataUri
                 });
                 byMessage.set(rawImage.messageId, current);
               }
@@ -3680,7 +3700,7 @@ export default function App() {
                 typeof image?.imageId === 'string' &&
                 typeof image?.dataUri === 'string' &&
                 image.dataUri.startsWith('data:image/') &&
-                image.dataUri.length <= 820_000
+                image.dataUri.length <= MAX_DISPLAY_DATA_URI_CHARS
             )
             .slice(0, 4)
             .map((image: { imageId: string; prompt?: string; mimeType?: string; dataUri: string }) => ({
@@ -3788,16 +3808,46 @@ export default function App() {
           );
 
           for (const image of generatedImages) {
-            await setDoc(doc(db, 'users', uid, 'chats', targetChatId, 'generatedImages', image.imageId), {
-              imageId: image.imageId,
-              uid,
-              chatId: targetChatId,
-              messageId: assistantMsgId,
-              prompt: image.prompt,
-              mimeType: image.mimeType,
-              dataUri: image.dataUri,
-              createdAt: serverTimestamp()
-            });
+            try {
+              const chunks = splitImageDataUri(image.dataUri);
+              if (chunks.length === 1 && image.dataUri.length <= FIRESTORE_IMAGE_INLINE_LIMIT) {
+                await setDoc(doc(db, 'users', uid, 'chats', targetChatId, 'generatedImages', image.imageId), {
+                  imageId: image.imageId,
+                  uid,
+                  chatId: targetChatId,
+                  messageId: assistantMsgId,
+                  prompt: image.prompt,
+                  mimeType: image.mimeType,
+                  dataUri: image.dataUri,
+                  createdAt: serverTimestamp()
+                });
+                continue;
+              }
+              await setDoc(doc(db, 'users', uid, 'chats', targetChatId, 'generatedImages', image.imageId), {
+                imageId: image.imageId,
+                uid,
+                chatId: targetChatId,
+                messageId: assistantMsgId,
+                prompt: image.prompt,
+                mimeType: image.mimeType,
+                chunkCount: chunks.length,
+                createdAt: serverTimestamp()
+              });
+              for (let index = 0; index < chunks.length; index += 1) {
+                const chunkId = `${image.imageId}_c${index}`;
+                await setDoc(doc(db, 'users', uid, 'chats', targetChatId, 'generatedImages', chunkId), {
+                  imageId: chunkId,
+                  parentImageId: image.imageId,
+                  uid,
+                  chatId: targetChatId,
+                  chunkIndex: index,
+                  data: chunks[index],
+                  createdAt: serverTimestamp()
+                });
+              }
+            } catch {
+              // The image is already in the chat response. A Firestore size or rules failure must not fail generation.
+            }
           }
 
           if (profile) {

@@ -73,7 +73,9 @@ function verifyDirtyDozenAssertions() {
       name: '11. Generated images stay in a size-capped owner subcollection',
       pass:
         rules.includes('match /generatedImages/{imageId}') &&
-        rules.includes('incoming().dataUri.size() <= 820000') &&
+        rules.includes('incoming().dataUri.size() <= 800000') &&
+        rules.includes('incoming().chunkCount <= 16') &&
+        rules.includes('incoming().data.size() <= 700000') &&
         rules.includes("incoming().dataUri.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')")
     }
   ];

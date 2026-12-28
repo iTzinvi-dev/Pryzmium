@@ -13,8 +13,9 @@ export interface GeneratedImagePayload {
   provider: 'cloudflare' | 'pollinations';
 }
 
-const MAX_IMAGE_BYTES = 600_000;
-const MAX_DATA_URI_CHARS = 820_000;
+const MAX_IMAGE_BYTES = 5_000_000;
+const MAX_DATA_URI_CHARS = 7_000_000;
+const MAX_CLOUDFLARE_RESPONSE_BYTES = 10_000_000;
 const FETCH_TIMEOUT_MS = 25_000;
 const ALLOWED_IMAGE_HOSTS = new Set(['gen.pollinations.ai', 'image.pollinations.ai']);
 
@@ -168,7 +169,7 @@ async function generateWithCloudflare(params: {
         redirect: 'error'
       }
     );
-    const bytes = await readResponseBytes(response, MAX_IMAGE_BYTES + 64_000);
+    const bytes = await readResponseBytes(response, MAX_CLOUDFLARE_RESPONSE_BYTES);
     if (!response.ok) {
       const detail = sanitizeCloudflareError(response.status, bytes.toString('utf8'));
       console.error(`[generate_image] Cloudflare rejected the request (${detail}).`);

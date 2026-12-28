@@ -14,7 +14,7 @@ const JPEG_BYTES = Buffer.from([
 
 test('generate_image rejects an empty prompt and oversized image bytes', () => {
   assert.throws(() => normalizeImagePrompt('   '), /prompt is required/);
-  assert.throws(() => toSafeImageDataUri(Buffer.alloc(600_001, 0xff)), /size limit/);
+  assert.throws(() => toSafeImageDataUri(Buffer.alloc(5_000_001, 0xff)), /size limit/);
   assert.throws(() => toSafeImageDataUri(Buffer.alloc(40, 0x11)), /unsupported image type/);
 });
 
@@ -83,6 +83,38 @@ test('generate_image logs a sanitized Cloudflare 400 without the API token', asy
     assert.doesNotMatch(errors[0], /cf_secret_token/);
   } finally {
     console.error = originalError;
+    globalThis.fetch = previousFetch;
+    if (previousAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
+    if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+    else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+  }
+});
+
+test('generate_image accepts a realistic 1.5 MB Cloudflare base64 response', async () => {
+  const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const previousToken = process.env.CLOUDFLARE_API_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'acct_test';
+  process.env.CLOUDFLARE_API_TOKEN = 'cf_test_token';
+  const decoded = Buffer.alloc(1_200_000, 0x22);
+  decoded[0] = 0xff;
+  decoded[1] = 0xd8;
+  decoded[2] = 0xff;
+  const imageBase64 = decoded.toString('base64');
+  assert.equal(imageBase64.length > 1_500_000, true);
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ success: true, result: { image: imageBase64 } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    })) as typeof fetch;
+
+  try {
+    const image = await generateImage({ prompt: 'a large studio portrait', steps: 4 });
+    assert.equal(image.provider, 'cloudflare');
+    assert.equal(image.mimeType, 'image/jpeg');
+    assert.equal(image.dataUri.length > 1_500_000, true);
+  } finally {
     globalThis.fetch = previousFetch;
     if (previousAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
     else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;

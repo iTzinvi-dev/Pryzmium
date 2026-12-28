@@ -79,8 +79,41 @@ export function toSafeImageDataUri(bytes: Buffer): { mimeType: GeneratedImagePay
   return { mimeType, dataUri };
 }
 
+function readCloudflareEnv(name: 'CLOUDFLARE_ACCOUNT_ID' | 'CLOUDFLARE_API_TOKEN'): string {
+  let value = (process.env[name] || '').trim();
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
 function cloudflareConfigured(): boolean {
-  return Boolean((process.env.CLOUDFLARE_ACCOUNT_ID || '').trim() && (process.env.CLOUDFLARE_API_TOKEN || '').trim());
+  return Boolean(readCloudflareEnv('CLOUDFLARE_ACCOUNT_ID') && readCloudflareEnv('CLOUDFLARE_API_TOKEN'));
+}
+
+function sanitizeCloudflareError(status: number, body: string): string {
+  let code = '';
+  let message = '';
+  try {
+    const parsed = JSON.parse(body) as {
+      errors?: Array<{ code?: unknown; message?: unknown }>;
+      error?: { code?: unknown; message?: unknown };
+    };
+    const first = parsed.errors?.[0] || parsed.error;
+    if (first && (typeof first.code === 'string' || typeof first.code === 'number')) {
+      code = String(first.code).slice(0, 40);
+    }
+    if (first && typeof first.message === 'string') {
+      message = first.message.slice(0, 180);
+    }
+  } catch {
+    // Keep the status-only log when Cloudflare does not return JSON.
+  }
+  const detail = [code, message].filter(Boolean).join(': ');
+  return detail ? `status=${status} ${detail}` : `status=${status}`;
 }
 
 async function readResponseBytes(response: Response, maxBytes: number): Promise<Buffer> {
@@ -112,9 +145,8 @@ async function generateWithCloudflare(params: {
   steps: number;
   abortSignal?: AbortSignal;
 }): Promise<Buffer> {
-  const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-  const token = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
-  const size = ASPECT_SIZES[params.aspectRatio];
+  const accountId = readCloudflareEnv('CLOUDFLARE_ACCOUNT_ID');
+  const token = readCloudflareEnv('CLOUDFLARE_API_TOKEN');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   const onAbort = () => controller.abort();
@@ -130,9 +162,7 @@ async function generateWithCloudflare(params: {
         },
         body: JSON.stringify({
           prompt: params.prompt,
-          steps: params.steps,
-          width: size.width,
-          height: size.height
+          steps: params.steps
         }),
         signal: controller.signal,
         redirect: 'error'
@@ -140,6 +170,8 @@ async function generateWithCloudflare(params: {
     );
     const bytes = await readResponseBytes(response, MAX_IMAGE_BYTES + 64_000);
     if (!response.ok) {
+      const detail = sanitizeCloudflareError(response.status, bytes.toString('utf8'));
+      console.error(`[generate_image] Cloudflare rejected the request (${detail}).`);
       throw new Error(`Cloudflare image generation failed with HTTP ${response.status}.`);
     }
     const contentType = response.headers.get('content-type') || '';

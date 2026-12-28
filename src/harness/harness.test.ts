@@ -20,6 +20,9 @@ import {
 import { resetSessionLog } from './session.ts';
 import { resetSessionState } from './state.ts';
 import { executeToolCall, wrapUntrustedToolResult } from './tools.ts';
+import { setPollinationsFetcherForTest } from '../server/image-gen.ts';
+import { resetDurableStoreForTest } from '../server/durable-store.ts';
+import { resetImageQuotaForTest } from '../server/image-quota.ts';
 import type { HarnessToolContext, ModelInvoker } from './types.ts';
 import type { OrchestrationDecision } from '../server/orchestrator/nonLlmRouter.ts';
 
@@ -265,4 +268,61 @@ test('harness runtime completes a mocked model turn with todo planning', async (
   assert.equal(result.reply, 'Hello from the Pryzmium harness.');
   assert.equal(result.toolTraces.some((trace) => trace.toolName === 'todo_write' && trace.status === 'success'), true);
   assert.ok(result.activitySteps.length > 0);
+});
+
+test('generate_image is capped to one image per turn unless multiple are requested', async () => {
+  resetDurableStoreForTest();
+  resetImageQuotaForTest();
+  const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const previousToken = process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  const jpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xd9, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+  ]);
+  setPollinationsFetcherForTest(async () => jpeg);
+
+  const sessionId = 'usr_harness_test:image';
+  resetSessionLog(sessionId);
+  resetSessionState(sessionId);
+  const ctx = new HarnessContext('image-test');
+  const registry = await mountDefaultPlugins(ctx, ['system']);
+  const generatedImages: NonNullable<HarnessToolContext['generatedImages']> = [];
+  const singleCtx: HarnessToolContext = {
+    ...toolContext(sessionId),
+    userMessage: 'generate an image of a harbor',
+    generatedImages
+  };
+
+  try {
+    const first = await executeToolCall({
+      ctx,
+      registry,
+      toolName: 'generate_image',
+      rawArgs: { prompt: 'a quiet harbor at dawn' },
+      toolContext: singleCtx
+    });
+    assert.equal(first.ok, true);
+    assert.equal(generatedImages.length, 1);
+
+    const second = await executeToolCall({
+      ctx,
+      registry,
+      toolName: 'generate_image',
+      rawArgs: { prompt: 'a quiet harbor at dawn, second take' },
+      toolContext: singleCtx
+    });
+    assert.equal(second.ok, false);
+    assert.match(second.error || '', /Only one image can be generated per request/);
+    assert.equal(generatedImages.length, 1);
+  } finally {
+    setPollinationsFetcherForTest(null);
+    if (previousAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
+    if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+    else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+    resetImageQuotaForTest();
+    await ctx.dispose();
+  }
 });

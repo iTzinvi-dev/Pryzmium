@@ -48,6 +48,7 @@ export interface HarnessToolContext extends ToolExecutionContext {
   requestedModelId: string;
   decision: OrchestrationDecision;
   onActivity?: (step: AgentActivityStep) => void;
+  userMessage?: string;
   generatedImages?: Array<{
     imageId: string;
     prompt: string;

@@ -12,6 +12,7 @@ import { runWithAbortSignal } from './src/lib/security/abort.ts';
 import { readScratchFile, snapshotCodingWorkspace } from './src/harness/coding-workspace.ts';
 import { getSessionPlan, getSessionTodos } from './src/harness/state.ts';
 import { isBlockedPublicPath } from './src/lib/security/static-guard.ts';
+import { dedupeGeneratedImages } from './src/lib/generated-image-store.ts';
 import {
   deleteConnectorToken,
   isTokenConnectorId,
@@ -1795,7 +1796,7 @@ app.use((req, res, next) => {
         activitySteps: result.activitySteps,
         ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
         ...(result.generatedImages && result.generatedImages.length > 0
-          ? { generatedImages: result.generatedImages }
+          ? { generatedImages: dedupeGeneratedImages(result.generatedImages) }
           : {}),
         quota: {
           ...quota,
@@ -1990,8 +1991,11 @@ app.use((req, res, next) => {
       }
       const updatedSnapshot = getUserModelUsageSnapshot(uid);
 
-      if (Array.isArray(result.generatedImages)) {
-        for (const image of result.generatedImages) {
+      const generatedImages = Array.isArray(result.generatedImages)
+        ? dedupeGeneratedImages(result.generatedImages)
+        : [];
+      if (generatedImages.length > 0) {
+        for (const image of generatedImages) {
           writeSseEvent('generated_image', {
             id: image.imageId,
             imageId: image.imageId,
@@ -2014,9 +2018,7 @@ app.use((req, res, next) => {
         orchestrator: result.orchestrator,
         activitySteps: result.activitySteps,
         ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
-        ...(result.generatedImages && result.generatedImages.length > 0
-          ? { generatedImages: result.generatedImages }
-          : {}),
+        ...(generatedImages.length > 0 ? { generatedImages } : {}),
         quota: {
           ...quota,
           requestsToday: updatedSnapshot.requestsToday,

@@ -84,6 +84,7 @@ import { GeneratedImageCard, GeneratedImageSkeleton } from './components/Generat
 import {
   FIRESTORE_IMAGE_INLINE_LIMIT,
   MAX_DISPLAY_DATA_URI_CHARS,
+  dedupeGeneratedImages,
   joinImageChunks,
   splitImageDataUri
 } from './lib/generated-image-store.ts';
@@ -1669,7 +1670,7 @@ function VirtualizedChatMessageRow({
           })}
 
           {Array.isArray(msg.generatedImages) &&
-            msg.generatedImages.map((image) => (
+            dedupeGeneratedImages(msg.generatedImages).map((image) => (
               <GeneratedImageCard
                 key={image.imageId}
                 image={image}
@@ -2631,7 +2632,7 @@ export default function App() {
             return list.map((message) => {
               const previousImages = previousById.get(message.messageId)?.generatedImages;
               if ((!message.generatedImages || message.generatedImages.length === 0) && previousImages?.length) {
-                return { ...message, generatedImages: previousImages };
+                return { ...message, generatedImages: dedupeGeneratedImages(previousImages) };
               }
               return message;
             });
@@ -2673,6 +2674,7 @@ export default function App() {
                   continue;
                 }
                 const current = byMessage.get(rawImage.messageId) || [];
+                if (current.some((image) => image.imageId === rawImage.imageId)) continue;
                 current.push({
                   imageId: rawImage.imageId,
                   prompt: String(rawImage.prompt || 'Generated image').slice(0, 800),
@@ -2685,7 +2687,7 @@ export default function App() {
               setMessages((prev) =>
                 prev.map((message) =>
                   byMessage.has(message.messageId)
-                    ? { ...message, generatedImages: byMessage.get(message.messageId) }
+                    ? { ...message, generatedImages: dedupeGeneratedImages(byMessage.get(message.messageId) || []) }
                     : message
                 )
               );
@@ -3729,6 +3731,7 @@ export default function App() {
               dataUri: image.dataUri
             }))
         : [];
+      const uniqueGeneratedImages = dedupeGeneratedImages(generatedImages);
 
       const assistantMsgObj: ChatMessageDoc = {
         messageId: assistantMsgId,
@@ -3742,7 +3745,7 @@ export default function App() {
         ...(parsedOrchestratorMeta ? { orchestratorMeta: parsedOrchestratorMeta } : {}),
         ...(finalActivitySteps.length > 0 ? { activitySteps: finalActivitySteps } : {}),
         ...(finalThinkingSummary ? { thinkingSummary: finalThinkingSummary } : {}),
-        ...(generatedImages.length > 0 ? { generatedImages } : {}),
+        ...(uniqueGeneratedImages.length > 0 ? { generatedImages: uniqueGeneratedImages } : {}),
         activityRunId: finalRunId
       };
 
@@ -3782,7 +3785,7 @@ export default function App() {
         };
         return next;
       });
-      if (generatedImages.length > 0) {
+      if (uniqueGeneratedImages.length > 0) {
         const localData = loadLocalVault(user);
         const existingMsgs = localData.messagesByChat[targetChatId] || [];
         localData.messagesByChat[targetChatId] = [
@@ -3842,7 +3845,7 @@ export default function App() {
             baseAssistantPayload
           );
 
-          for (const image of generatedImages) {
+          for (const image of uniqueGeneratedImages) {
             try {
               const chunks = splitImageDataUri(image.dataUri);
               if (chunks.length === 1 && image.dataUri.length <= FIRESTORE_IMAGE_INLINE_LIMIT) {

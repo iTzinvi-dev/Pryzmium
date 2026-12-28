@@ -215,6 +215,11 @@ export function getAdminAuth(): Auth | null {
   return app ? getAuth(app) : null;
 }
 
+export function getDurableDb(): Firestore | null {
+  assertDurableStoreReady();
+  return getDb();
+}
+
 function getDb(): Firestore | null {
   if (cachedDb !== undefined) return cachedDb;
   const account = readServiceAccount();

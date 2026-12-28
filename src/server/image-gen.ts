@@ -1,6 +1,11 @@
 import https from 'node:https';
 import net from 'node:net';
 import { resolvePublicHttpsTarget } from '../lib/security/ssrf.ts';
+import {
+  ImageGenLimitError,
+  refundImageGenerationSlot,
+  reserveImageGenerationSlot
+} from './image-quota.ts';
 
 export type ImageAspectRatio = '1:1' | '16:9' | '9:16';
 
@@ -18,6 +23,8 @@ const MAX_DATA_URI_CHARS = 7_000_000;
 const MAX_CLOUDFLARE_RESPONSE_BYTES = 10_000_000;
 const FETCH_TIMEOUT_MS = 25_000;
 const ALLOWED_IMAGE_HOSTS = new Set(['gen.pollinations.ai', 'image.pollinations.ai']);
+const FLUX2_MODEL = '@cf/black-forest-labs/flux-2-klein-9b';
+const FLUX1_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
 const ASPECT_SIZES: Record<ImageAspectRatio, { width: number; height: number }> = {
   '1:1': { width: 1024, height: 1024 },
@@ -140,58 +147,121 @@ async function readResponseBytes(response: Response, maxBytes: number): Promise<
   return Buffer.concat(chunks);
 }
 
-async function generateWithCloudflare(params: {
-  prompt: string;
-  aspectRatio: ImageAspectRatio;
-  steps: number;
+async function parseCloudflareImageResponse(response: Response, bytes: Buffer): Promise<Buffer> {
+  if (!response.ok) {
+    const detail = sanitizeCloudflareError(response.status, bytes.toString('utf8'));
+    console.error(`[generate_image] Cloudflare rejected the request (${detail}).`);
+    throw new Error(`Cloudflare image generation failed with HTTP ${response.status}.`);
+  }
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const parsed = JSON.parse(bytes.toString('utf8')) as {
+      success?: boolean;
+      result?: { image?: string };
+      errors?: Array<{ message?: string }>;
+    };
+    const image = parsed.result?.image;
+    if (parsed.success === false || typeof image !== 'string' || !image) {
+      throw new Error(parsed.errors?.[0]?.message || 'Cloudflare image generation returned no image.');
+    }
+    return Buffer.from(image, 'base64');
+  }
+  return bytes;
+}
+
+async function postCloudflareModel(params: {
+  model: string;
+  headers: Record<string, string>;
+  body: BodyInit;
   abortSignal?: AbortSignal;
 }): Promise<Buffer> {
   const accountId = readCloudflareEnv('CLOUDFLARE_ACCOUNT_ID');
-  const token = readCloudflareEnv('CLOUDFLARE_API_TOKEN');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   const onAbort = () => controller.abort();
   params.abortSignal?.addEventListener('abort', onAbort, { once: true });
   try {
     const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${params.model}`,
       {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          Authorization: `Bearer ${readCloudflareEnv('CLOUDFLARE_API_TOKEN')}`,
+          ...params.headers
         },
-        body: JSON.stringify({
-          prompt: params.prompt,
-          steps: params.steps
-        }),
+        body: params.body,
         signal: controller.signal,
         redirect: 'error'
       }
     );
     const bytes = await readResponseBytes(response, MAX_CLOUDFLARE_RESPONSE_BYTES);
-    if (!response.ok) {
-      const detail = sanitizeCloudflareError(response.status, bytes.toString('utf8'));
-      console.error(`[generate_image] Cloudflare rejected the request (${detail}).`);
-      throw new Error(`Cloudflare image generation failed with HTTP ${response.status}.`);
-    }
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      const parsed = JSON.parse(bytes.toString('utf8')) as {
-        success?: boolean;
-        result?: { image?: string };
-        errors?: Array<{ message?: string }>;
-      };
-      const image = parsed.result?.image;
-      if (!parsed.success || typeof image !== 'string' || !image) {
-        throw new Error(parsed.errors?.[0]?.message || 'Cloudflare image generation returned no image.');
-      }
-      return Buffer.from(image, 'base64');
-    }
-    return bytes;
+    return parseCloudflareImageResponse(response, bytes);
   } finally {
     clearTimeout(timer);
     params.abortSignal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function generateWithFlux2Klein(params: {
+  prompt: string;
+  aspectRatio: ImageAspectRatio;
+  abortSignal?: AbortSignal;
+}): Promise<Buffer> {
+  const size = ASPECT_SIZES[params.aspectRatio];
+  const form = new FormData();
+  form.append('prompt', params.prompt);
+  form.append('width', String(size.width));
+  form.append('height', String(size.height));
+  const serialized = new Response(form);
+  const contentType = serialized.headers.get('content-type');
+  if (!contentType) {
+    throw new Error('Cloudflare image generation could not serialize the FLUX.2 request.');
+  }
+  return postCloudflareModel({
+    model: FLUX2_MODEL,
+    headers: { 'Content-Type': contentType },
+    body: Buffer.from(await serialized.arrayBuffer()),
+    abortSignal: params.abortSignal
+  });
+}
+
+async function generateWithFlux1Schnell(params: {
+  prompt: string;
+  steps: number;
+  abortSignal?: AbortSignal;
+}): Promise<Buffer> {
+  return postCloudflareModel({
+    model: FLUX1_MODEL,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt: params.prompt,
+      steps: params.steps
+    }),
+    abortSignal: params.abortSignal
+  });
+}
+
+async function generateWithCloudflare(params: {
+  prompt: string;
+  aspectRatio: ImageAspectRatio;
+  steps: number;
+  abortSignal?: AbortSignal;
+}): Promise<Buffer> {
+  try {
+    return await generateWithFlux2Klein({
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio,
+      abortSignal: params.abortSignal
+    });
+  } catch (error) {
+    if (params.abortSignal?.aborted) throw error;
+    const reason = error instanceof Error ? error.message : 'FLUX.2 generation failed.';
+    console.error(`[generate_image] FLUX.2 klein failed (${reason.slice(0, 180)}); falling back to FLUX.1 schnell.`);
+    return generateWithFlux1Schnell({
+      prompt: params.prompt,
+      steps: params.steps,
+      abortSignal: params.abortSignal
+    });
   }
 }
 
@@ -300,22 +370,40 @@ export async function generateImage(params: {
   aspectRatio?: unknown;
   steps?: unknown;
   abortSignal?: AbortSignal;
+  uid?: string;
 }): Promise<GeneratedImagePayload> {
   const prompt = normalizeImagePrompt(params.prompt);
   const aspectRatio = normalizeAspectRatio(params.aspectRatio);
   const steps = normalizeImageSteps(params.steps);
-  const provider = cloudflareConfigured() ? 'cloudflare' : 'pollinations';
-  const bytes =
-    provider === 'cloudflare'
-      ? await generateWithCloudflare({ prompt, aspectRatio, steps, abortSignal: params.abortSignal })
-      : await pollinationsFetcher({ prompt, aspectRatio, abortSignal: params.abortSignal });
-  const safe = toSafeImageDataUri(bytes);
-  return {
-    imageId: `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-    prompt,
-    aspectRatio,
-    mimeType: safe.mimeType,
-    dataUri: safe.dataUri,
-    provider
-  };
+  const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+  let reservationId = '';
+  if (uid) {
+    const reserved = await reserveImageGenerationSlot({ uid });
+    if (!reserved.ok) {
+      throw new ImageGenLimitError(reserved.code, reserved.message);
+    }
+    reservationId = reserved.reservation.reservationId;
+  }
+
+  try {
+    const provider = cloudflareConfigured() ? 'cloudflare' : 'pollinations';
+    const bytes =
+      provider === 'cloudflare'
+        ? await generateWithCloudflare({ prompt, aspectRatio, steps, abortSignal: params.abortSignal })
+        : await pollinationsFetcher({ prompt, aspectRatio, abortSignal: params.abortSignal });
+    const safe = toSafeImageDataUri(bytes);
+    return {
+      imageId: `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      prompt,
+      aspectRatio,
+      mimeType: safe.mimeType,
+      dataUri: safe.dataUri,
+      provider
+    };
+  } catch (error) {
+    if (uid && reservationId) {
+      await refundImageGenerationSlot({ uid, reservationId });
+    }
+    throw error;
+  }
 }

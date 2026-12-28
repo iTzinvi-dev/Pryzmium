@@ -1,4 +1,9 @@
 import type { AgentConversationMessage } from '../../lib/models/registry.ts';
+import type { TaskDomain } from '../../types/agent.ts';
+
+export function isCodingContextDomain(domain?: TaskDomain): boolean {
+  return domain === 'coding_backend' || domain === 'ui_design_frontend';
+}
 
 export interface CompressionResult {
   messages: AgentConversationMessage[];
@@ -24,15 +29,18 @@ export function compressConversationContext(
     keepRecentTurns?: number;
     maxOlderSummaryChars?: number;
     maxRecentToolChars?: number;
+    domain?: TaskDomain;
   }
 ): CompressionResult {
-  const keepRecentTurns = options?.keepRecentTurns ?? 6;
+  const codingContext = isCodingContextDomain(options?.domain);
+  const keepRecentTurns = options?.keepRecentTurns ?? (codingContext ? 10 : 6);
   const maxOlderSummaryChars = options?.maxOlderSummaryChars ?? 1600;
-  const maxRecentToolChars = options?.maxRecentToolChars ?? 3200;
+  const maxRecentToolChars = options?.maxRecentToolChars ?? (codingContext ? 8000 : 3200);
+  const uncompressedCharBudget = codingContext ? 32_000 : 16_000;
 
   const originalChars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
 
-  if (messages.length <= keepRecentTurns && originalChars <= 16_000) {
+  if (messages.length <= keepRecentTurns && originalChars <= uncompressedCharBudget) {
     return {
       messages,
       compressedTurnsCount: 0,

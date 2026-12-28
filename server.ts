@@ -1990,6 +1990,18 @@ app.use((req, res, next) => {
       }
       const updatedSnapshot = getUserModelUsageSnapshot(uid);
 
+      if (Array.isArray(result.generatedImages)) {
+        for (const image of result.generatedImages) {
+          writeSseEvent('generated_image', {
+            id: image.imageId,
+            imageId: image.imageId,
+            prompt: image.prompt,
+            mimeType: image.mimeType,
+            dataUri: image.dataUri
+          });
+        }
+      }
+
       writeSseEvent('result', {
         runId: activeRun.runId,
         reply: result.reply,

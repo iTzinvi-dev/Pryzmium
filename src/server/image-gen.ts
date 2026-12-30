@@ -22,6 +22,7 @@ const MAX_IMAGE_BYTES = 5_000_000;
 const MAX_DATA_URI_CHARS = 7_000_000;
 const MAX_CLOUDFLARE_RESPONSE_BYTES = 10_000_000;
 const FETCH_TIMEOUT_MS = 25_000;
+const FLUX2_TIMEOUT_MS = 18_000;
 const ALLOWED_IMAGE_HOSTS = new Set(['gen.pollinations.ai', 'image.pollinations.ai']);
 const FLUX2_MODEL = '@cf/black-forest-labs/flux-2-klein-9b';
 const FLUX1_MODEL = '@cf/black-forest-labs/flux-1-schnell';
@@ -147,26 +148,57 @@ async function readResponseBytes(response: Response, maxBytes: number): Promise<
   return Buffer.concat(chunks);
 }
 
+function decodeBase64Image(value: string): Buffer {
+  const trimmed = value.trim();
+  const payload = trimmed.startsWith('data:image/') ? trimmed.slice(trimmed.indexOf(',') + 1) : trimmed;
+  if (!payload) {
+    throw new Error('Cloudflare image generation returned no image.');
+  }
+  return Buffer.from(payload, 'base64');
+}
+
+function extractCloudflareImageField(parsed: {
+  success?: boolean;
+  image?: unknown;
+  result?: unknown;
+  errors?: Array<{ message?: string }>;
+}): string {
+  if (parsed.success === false) {
+    throw new Error(parsed.errors?.[0]?.message || 'Cloudflare image generation returned no image.');
+  }
+  if (typeof parsed.image === 'string' && parsed.image) return parsed.image;
+  if (typeof parsed.result === 'string' && parsed.result) return parsed.result;
+  if (parsed.result && typeof parsed.result === 'object') {
+    const result = parsed.result as { image?: unknown; images?: unknown };
+    if (typeof result.image === 'string' && result.image) return result.image;
+    if (Array.isArray(result.images) && typeof result.images[0] === 'string' && result.images[0]) {
+      return result.images[0];
+    }
+  }
+  throw new Error(parsed.errors?.[0]?.message || 'Cloudflare image generation returned no image.');
+}
+
 async function parseCloudflareImageResponse(response: Response, bytes: Buffer): Promise<Buffer> {
   if (!response.ok) {
     const detail = sanitizeCloudflareError(response.status, bytes.toString('utf8'));
     console.error(`[generate_image] Cloudflare rejected the request (${detail}).`);
     throw new Error(`Cloudflare image generation failed with HTTP ${response.status}.`);
   }
+  if (detectImageMime(bytes)) {
+    return bytes;
+  }
   const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    const parsed = JSON.parse(bytes.toString('utf8')) as {
+  const text = bytes.toString('utf8').trim();
+  if (contentType.includes('application/json') || text.startsWith('{')) {
+    const parsed = JSON.parse(text) as {
       success?: boolean;
-      result?: { image?: string };
+      image?: unknown;
+      result?: unknown;
       errors?: Array<{ message?: string }>;
     };
-    const image = parsed.result?.image;
-    if (parsed.success === false || typeof image !== 'string' || !image) {
-      throw new Error(parsed.errors?.[0]?.message || 'Cloudflare image generation returned no image.');
-    }
-    return Buffer.from(image, 'base64');
+    return decodeBase64Image(extractCloudflareImageField(parsed));
   }
-  return bytes;
+  throw new Error('Cloudflare image generation returned an unsupported image payload.');
 }
 
 async function postCloudflareModel(params: {
@@ -174,10 +206,11 @@ async function postCloudflareModel(params: {
   headers: Record<string, string>;
   body: BodyInit;
   abortSignal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<Buffer> {
   const accountId = readCloudflareEnv('CLOUDFLARE_ACCOUNT_ID');
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs || FETCH_TIMEOUT_MS);
   const onAbort = () => controller.abort();
   params.abortSignal?.addEventListener('abort', onAbort, { once: true });
   try {
@@ -221,7 +254,8 @@ async function generateWithFlux2Klein(params: {
     model: FLUX2_MODEL,
     headers: { 'Content-Type': contentType },
     body: Buffer.from(await serialized.arrayBuffer()),
-    abortSignal: params.abortSignal
+    abortSignal: params.abortSignal,
+    timeoutMs: FLUX2_TIMEOUT_MS
   });
 }
 
@@ -248,20 +282,24 @@ async function generateWithCloudflare(params: {
   abortSignal?: AbortSignal;
 }): Promise<Buffer> {
   try {
-    return await generateWithFlux2Klein({
+    const bytes = await generateWithFlux2Klein({
       prompt: params.prompt,
       aspectRatio: params.aspectRatio,
       abortSignal: params.abortSignal
     });
+    toSafeImageDataUri(bytes);
+    return bytes;
   } catch (error) {
     if (params.abortSignal?.aborted) throw error;
     const reason = error instanceof Error ? error.message : 'FLUX.2 generation failed.';
     console.error(`[generate_image] FLUX.2 klein failed (${reason.slice(0, 180)}); falling back to FLUX.1 schnell.`);
-    return generateWithFlux1Schnell({
+    const fallback = await generateWithFlux1Schnell({
       prompt: params.prompt,
       steps: params.steps,
       abortSignal: params.abortSignal
     });
+    toSafeImageDataUri(fallback);
+    return fallback;
   }
 }
 

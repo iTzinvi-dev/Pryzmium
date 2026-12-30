@@ -88,3 +88,56 @@ test('generated_image SSE events attach the data URI to the client result', asyn
     globalThis.fetch = previousFetch;
   }
 });
+
+test('generated_image SSE events survive a missing result payload', async () => {
+  const dataUri = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          [
+            'event: generated_image',
+            `data: ${JSON.stringify({
+              imageId: 'img_survive',
+              prompt: 'a harbor at dusk',
+              mimeType: 'image/jpeg',
+              dataUri
+            })}`,
+            '',
+            'event: result',
+            `data: ${JSON.stringify({ reply: 'Done.' })}`,
+            ''
+          ].join('\n')
+        )
+      );
+      controller.close();
+    }
+  });
+
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' }
+    })) as typeof fetch;
+
+  try {
+    const result = await streamChatWithActivity({
+      headers: { 'Content-Type': 'application/json' },
+      payload: {
+        uid: 'usr_test',
+        modelId: 'pryzmium/orchestrator-auto',
+        message: 'generate an image of a harbor at dusk',
+        history: [],
+        connectedProviders: ['system']
+      },
+      userSignal: new AbortController().signal
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.data.generatedImages[0].imageId, 'img_survive');
+    assert.equal(result.data.generatedImages[0].dataUri, dataUri);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});

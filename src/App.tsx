@@ -80,12 +80,14 @@ import { LegalHub } from './components/legal/LegalHub.jsx';
 import { LegalSecurityModal, LegalTabId } from './components/LegalSecurityModal.tsx';
 import { ModelSelectorModal } from './components/ModelSelectorModal.tsx';
 import { OtpVerificationPanel } from './components/OtpVerificationPanel.tsx';
-import { GeneratedImageCard, GeneratedImageSkeleton } from './components/GeneratedImageCard.tsx';
+import { GeneratedImageCard, GeneratedImageErrorCard, GeneratedImageSkeleton } from './components/GeneratedImageCard.tsx';
 import {
   FIRESTORE_IMAGE_INLINE_LIMIT,
   MAX_DISPLAY_DATA_URI_CHARS,
   dedupeGeneratedImages,
+  imageGenerationFailureMessage,
   joinImageChunks,
+  mergeGeneratedImages,
   splitImageDataUri
 } from './lib/generated-image-store.ts';
 import { PryzmiumLogo } from './components/PryzmiumLogo.tsx';
@@ -1682,6 +1684,17 @@ function VirtualizedChatMessageRow({
               />
             ))}
 
+          {(() => {
+            const failure =
+              msg.imageGenerationError ||
+              imageGenerationFailureMessage({
+                activitySteps: resolvedActivitySteps,
+                toolTraceSummary: msg.toolTraceSummary,
+                generatedImages: msg.generatedImages
+              });
+            return failure ? <GeneratedImageErrorCard message={failure} /> : null;
+          })()}
+
           {linkedAction && (
             <ConfirmActionCard
               action={linkedAction}
@@ -1853,6 +1866,12 @@ export default function App() {
   const [speechError, setSpeechError] = useState<string | null>(null);
   const [isRunningAgent, setIsRunningAgent] = useState(false);
   const [liveActivityRun, setLiveActivityRun] = useState<AgentActivityRunDoc | null>(null);
+  const [liveGeneratedImages, setLiveGeneratedImages] = useState<
+    Array<{ imageId: string; prompt: string; mimeType: string; dataUri: string }>
+  >([]);
+  const liveGeneratedImagesRef = useRef<
+    Array<{ imageId: string; prompt: string; mimeType: string; dataUri: string }>
+  >([]);
   const [keyboardOffsetPx, setKeyboardOffsetPx] = useState(0);
   const [liveActivityCloudSynced, setLiveActivityCloudSynced] = useState(false);
   const [chatActivityRuns, setChatActivityRuns] = useState<AgentActivityRunDoc[]>([]);
@@ -2622,7 +2641,8 @@ export default function App() {
             ...(raw.orchestratorMeta || localMatch?.orchestratorMeta
               ? { orchestratorMeta: raw.orchestratorMeta || localMatch?.orchestratorMeta }
               : {}),
-            ...(localMatch?.generatedImages ? { generatedImages: localMatch.generatedImages } : {})
+            ...(localMatch?.generatedImages ? { generatedImages: localMatch.generatedImages } : {}),
+            ...(localMatch?.imageGenerationError ? { imageGenerationError: localMatch.imageGenerationError } : {})
           } as ChatMessageDoc;
         });
         list.sort((a, b) => (a.messageId > b.messageId ? 1 : -1));
@@ -2630,11 +2650,15 @@ export default function App() {
           setMessages((prev) => {
             const previousById = new Map(prev.map((message) => [message.messageId, message]));
             return list.map((message) => {
-              const previousImages = previousById.get(message.messageId)?.generatedImages;
-              if ((!message.generatedImages || message.generatedImages.length === 0) && previousImages?.length) {
-                return { ...message, generatedImages: dedupeGeneratedImages(previousImages) };
-              }
-              return message;
+              const previous = previousById.get(message.messageId);
+              const mergedImages = mergeGeneratedImages(message.generatedImages, previous?.generatedImages);
+              return {
+                ...message,
+                ...(mergedImages.length > 0 ? { generatedImages: mergedImages } : {}),
+                ...(message.imageGenerationError || previous?.imageGenerationError
+                  ? { imageGenerationError: message.imageGenerationError || previous?.imageGenerationError }
+                  : {})
+              };
             });
           });
           localData.messagesByChat[activeChatId] = list;
@@ -2685,11 +2709,12 @@ export default function App() {
               }
               if (byMessage.size === 0) return;
               setMessages((prev) =>
-                prev.map((message) =>
-                  byMessage.has(message.messageId)
-                    ? { ...message, generatedImages: dedupeGeneratedImages(byMessage.get(message.messageId) || []) }
-                    : message
-                )
+                prev.map((message) => {
+                  const hydrated = byMessage.get(message.messageId);
+                  if (!hydrated) return message;
+                  const mergedImages = mergeGeneratedImages(hydrated, message.generatedImages);
+                  return mergedImages.length > 0 ? { ...message, generatedImages: mergedImages } : message;
+                })
               );
             })
             .catch(() => {
@@ -3321,6 +3346,8 @@ export default function App() {
 
     setChatBannerError(null);
     setLastFailedPrompt(null);
+    liveGeneratedImagesRef.current = [];
+    setLiveGeneratedImages([]);
 
     const uid = user.uid;
     const priorHistory = messages
@@ -3566,7 +3593,15 @@ export default function App() {
         userSignal: controller.signal,
         timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
         onRunStarted: handleLiveRunStarted,
-        onActivityStep: handleLiveActivityStep
+        onActivityStep: handleLiveActivityStep,
+        onGeneratedImage: (image) => {
+          const next = mergeGeneratedImages([image], liveGeneratedImagesRef.current);
+          liveGeneratedImagesRef.current = next;
+          setLiveGeneratedImages(next);
+          window.requestAnimationFrame(() => {
+            window.dispatchEvent(new Event('resize'));
+          });
+        }
       });
 
       if (streamResult.status === 401 && !user.isServerSession && !controller.signal.aborted) {
@@ -3583,7 +3618,12 @@ export default function App() {
             userSignal: controller.signal,
             timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
             onRunStarted: handleLiveRunStarted,
-            onActivityStep: handleLiveActivityStep
+            onActivityStep: handleLiveActivityStep,
+            onGeneratedImage: (image) => {
+              const next = mergeGeneratedImages([image], liveGeneratedImagesRef.current);
+              liveGeneratedImagesRef.current = next;
+              setLiveGeneratedImages(next);
+            }
           });
         }
       }
@@ -3646,6 +3686,21 @@ export default function App() {
           endpoint: '/api/chat/stream',
           timestamp: new Date().toISOString()
         });
+        if (liveGeneratedImagesRef.current.length > 0 && targetChatId) {
+          const recoveredImages = liveGeneratedImagesRef.current;
+          setMessages((prev) => [
+            ...prev,
+            {
+              messageId: makeSafeId('msg'),
+              chatId: targetChatId,
+              uid,
+              role: 'assistant',
+              content: 'Generated image.',
+              modelId: requestPayload.modelId,
+              generatedImages: recoveredImages
+            }
+          ]);
+        }
         return;
       }
 
@@ -3714,24 +3769,18 @@ export default function App() {
       const cleanReply = sanitizeAssistantOutput(String(data.reply || 'Done.'))
         .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, '[image omitted]')
         .slice(0, 15000);
-      const generatedImages = Array.isArray(data.generatedImages)
-        ? data.generatedImages
-            .filter(
-              (image: { imageId?: unknown; dataUri?: unknown; mimeType?: unknown; prompt?: unknown }) =>
-                typeof image?.imageId === 'string' &&
-                typeof image?.dataUri === 'string' &&
-                image.dataUri.startsWith('data:image/') &&
-                image.dataUri.length <= MAX_DISPLAY_DATA_URI_CHARS
-            )
-            .slice(0, 4)
-            .map((image: { imageId: string; prompt?: string; mimeType?: string; dataUri: string }) => ({
-              imageId: image.imageId.slice(0, 128),
-              prompt: String(image.prompt || 'Generated image').slice(0, 800),
-              mimeType: String(image.mimeType || 'image/jpeg').slice(0, 40),
-              dataUri: image.dataUri
-            }))
-        : [];
+      const generatedImages = mergeGeneratedImages(
+        Array.isArray(data.generatedImages) ? data.generatedImages : [],
+        liveGeneratedImagesRef.current
+      )
+        .filter((image) => image.dataUri.length <= MAX_DISPLAY_DATA_URI_CHARS)
+        .slice(0, 4);
       const uniqueGeneratedImages = dedupeGeneratedImages(generatedImages);
+      const imageFailure = imageGenerationFailureMessage({
+        activitySteps: finalActivitySteps,
+        toolTraceSummary: traceSummary,
+        generatedImages: uniqueGeneratedImages
+      });
 
       const assistantMsgObj: ChatMessageDoc = {
         messageId: assistantMsgId,
@@ -3746,6 +3795,7 @@ export default function App() {
         ...(finalActivitySteps.length > 0 ? { activitySteps: finalActivitySteps } : {}),
         ...(finalThinkingSummary ? { thinkingSummary: finalThinkingSummary } : {}),
         ...(uniqueGeneratedImages.length > 0 ? { generatedImages: uniqueGeneratedImages } : {}),
+        ...(imageFailure ? { imageGenerationError: imageFailure } : {}),
         activityRunId: finalRunId
       };
 
@@ -3781,10 +3831,15 @@ export default function App() {
         next[existingIndex] = {
           ...next[existingIndex],
           ...assistantMsgObj,
-          generatedImages: assistantMsgObj.generatedImages || next[existingIndex].generatedImages
+          generatedImages: mergeGeneratedImages(
+            assistantMsgObj.generatedImages,
+            next[existingIndex].generatedImages
+          )
         };
         return next;
       });
+      liveGeneratedImagesRef.current = [];
+      setLiveGeneratedImages([]);
       if (uniqueGeneratedImages.length > 0) {
         const localData = loadLocalVault(user);
         const existingMsgs = localData.messagesByChat[targetChatId] || [];
@@ -4036,11 +4091,28 @@ export default function App() {
           timestamp: new Date().toISOString()
         });
       }
+      if (liveGeneratedImagesRef.current.length > 0 && targetChatId) {
+        const recoveredImages = liveGeneratedImagesRef.current;
+        setMessages((prev) => [
+          ...prev,
+          {
+            messageId: makeSafeId('msg'),
+            chatId: targetChatId,
+            uid,
+            role: 'assistant',
+            content: 'Generated image.',
+            modelId: requestPayload.modelId,
+            generatedImages: recoveredImages
+          }
+        ]);
+      }
     } finally {
       abortControllerRef.current = null;
       liveActivityRunRef.current = null;
       setLiveActivityRun(null);
       setLiveActivityCloudSynced(false);
+      liveGeneratedImagesRef.current = [];
+      setLiveGeneratedImages([]);
       setIsRunningAgent(false);
     }
   };
@@ -7022,9 +7094,22 @@ export default function App() {
                 <div className="px-3.5 sm:px-6 pb-3">
                   <div className="mx-auto max-w-3xl space-y-2.5">
                     {isRunningAgent &&
-                      liveActivityRun?.steps.some(
-                        (step) => step.status === 'running' && /generate_image/i.test(`${step.title} ${step.detail || ''}`)
+                      liveGeneratedImages.length === 0 &&
+                      liveActivityRun?.steps.some((step) =>
+                        /generate_image/i.test(`${step.title} ${step.detail || ''}`)
                       ) && <GeneratedImageSkeleton />}
+                    {isRunningAgent &&
+                      liveGeneratedImages.map((image) => (
+                        <GeneratedImageCard
+                          key={image.imageId}
+                          image={image}
+                          onReady={() => {
+                            window.requestAnimationFrame(() => {
+                              window.dispatchEvent(new Event('resize'));
+                            });
+                          }}
+                        />
+                      ))}
                     {isRunningAgent && (
                       <AgentActivityTimeline
                         mode="live"

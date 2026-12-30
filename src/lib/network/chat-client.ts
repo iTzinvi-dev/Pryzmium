@@ -478,7 +478,23 @@ export async function streamChatWithActivity(params: {
       return {
         ok: true,
         status: 200,
-        data: streamState.finalResult,
+        data: {
+          ...streamState.finalResult,
+          generatedImages: streamState.generatedImages
+        },
+        headers: response.headers,
+        elapsedMs: Date.now() - startedAt
+      };
+    }
+
+    if (streamState.generatedImages.length > 0) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          reply: 'Done.',
+          generatedImages: streamState.generatedImages
+        },
         headers: response.headers,
         elapsedMs: Date.now() - startedAt
       };

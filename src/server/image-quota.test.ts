@@ -87,3 +87,18 @@ test('failed generation refunds the reserved daily and cooldown slot', async () 
   const retry = await reserveImageGenerationSlot({ uid: 'usr_refund', nowMs: 5_100 });
   assert.equal(retry.ok, true);
 });
+
+test('refund restores lastGeneratedAtMs so a failed attempt does not start the cooldown', async () => {
+  resetQuotaEnv();
+  const first = await reserveImageGenerationSlot({ uid: 'usr_refund_clock', nowMs: 8_000 });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  const blocked = await reserveImageGenerationSlot({ uid: 'usr_refund_clock', nowMs: 8_500 });
+  assert.equal(blocked.ok, false);
+  await refundImageGenerationSlot({
+    uid: 'usr_refund_clock',
+    reservationId: first.reservation.reservationId
+  });
+  const retry = await reserveImageGenerationSlot({ uid: 'usr_refund_clock', nowMs: 8_600 });
+  assert.equal(retry.ok, true);
+});

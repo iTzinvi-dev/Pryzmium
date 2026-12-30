@@ -812,7 +812,8 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         onActivity: emitStep,
         abortSignal: params.abortSignal,
         userMessage: params.userMessage,
-        generatedImages
+        generatedImages,
+        generateImageAttempts: 0
       };
 
       for (const call of turnResult.toolCalls) {
@@ -862,10 +863,45 @@ export async function runHarnessTurn(params: HarnessRunParams): Promise<AgentLoo
         maxParallel: MAX_PARALLEL_TOOLS
       });
 
+      const imageResults = batch.filter((item) => item.toolName === 'generate_image');
+      if (imageResults.length > 0) {
+        const failedImage = imageResults.find((item) => !item.ok);
+        emitStep({
+          id: `image_${step}`,
+          phase: 'tool_call',
+          status: failedImage ? 'error' : 'done',
+          title: failedImage ? 'generate_image failed' : 'Image generated',
+          detail: failedImage
+            ? (failedImage.error || 'Image generation failed.').slice(0, 140)
+            : 'generate_image',
+          timestampMs: Date.now()
+        });
+      }
+
       const imageLimitFailure = batch.find(
         (item) => item.toolName === 'generate_image' && !item.ok && isImageGenLimitMessage(item.error)
       );
       if (imageLimitFailure?.error) {
+        for (const item of batch) {
+          const toolDef = registry.get(item.toolName);
+          toolTraces.push({
+            step,
+            toolName: item.toolName,
+            risk: toolDef?.risk || 'read',
+            argsSummary: toolDef ? toolDef.summarizeArgs(item.args) : 'unknown tool',
+            argsJson: canonicalizeArgs(item.args),
+            status: item.ok ? 'success' : 'error',
+            durationMs: item.durationMs
+          });
+          auditEntries.push({
+            logId: `log_${crypto.randomBytes(8).toString('hex')}`,
+            toolName: item.toolName,
+            risk: toolDef?.risk || 'read',
+            summary: (item.result?.auditSummary || item.error || 'Tool execution failed').slice(0, 500),
+            status: item.ok ? 'success' : 'error',
+            durationMs: item.durationMs
+          });
+        }
         session.append('turn/end', { reason: 'image-limit' });
         return {
           reply: imageLimitFailure.error,

@@ -1793,7 +1793,16 @@ app.use((req, res, next) => {
         auditEntries: result.auditEntries,
         pendingAction: result.pendingAction,
         orchestrator: result.orchestrator,
-        activitySteps: result.activitySteps,
+        activitySteps: (result.activitySteps || []).map((step) =>
+          step.status === 'running' && /generate_image|generating image/i.test(`${step.title} ${step.detail || ''}`)
+            ? {
+                ...step,
+                status: 'error' as const,
+                title: step.title === 'Generating image' ? 'generate_image failed' : step.title,
+                detail: step.detail && step.detail !== 'generate_image' ? step.detail : 'Image generation failed.'
+              }
+            : step
+        ),
         ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
         ...(result.generatedImages && result.generatedImages.length > 0
           ? { generatedImages: dedupeGeneratedImages(result.generatedImages) }
@@ -2006,6 +2015,17 @@ app.use((req, res, next) => {
         }
       }
 
+      const finalizedActivitySteps = (result.activitySteps || []).map((step) =>
+        step.status === 'running' && /generate_image|generating image/i.test(`${step.title} ${step.detail || ''}`)
+          ? {
+              ...step,
+              status: 'error' as const,
+              title: step.title === 'Generating image' ? 'generate_image failed' : step.title,
+              detail: step.detail && step.detail !== 'generate_image' ? step.detail : 'Image generation failed.'
+            }
+          : step
+      );
+
       writeSseEvent('result', {
         runId: activeRun.runId,
         reply: result.reply,
@@ -2016,7 +2036,7 @@ app.use((req, res, next) => {
         auditEntries: result.auditEntries,
         pendingAction: result.pendingAction,
         orchestrator: result.orchestrator,
-        activitySteps: result.activitySteps,
+        activitySteps: finalizedActivitySteps,
         ...(result.thinkingSummary ? { thinkingSummary: result.thinkingSummary } : {}),
         ...(generatedImages.length > 0 ? { generatedImages } : {}),
         quota: {

@@ -56,6 +56,7 @@ export interface HarnessToolContext extends ToolExecutionContext {
     mimeType: string;
     dataUri: string;
   }>;
+  generateImageAttempts?: number;
 }
 
 export type SessionEventType =

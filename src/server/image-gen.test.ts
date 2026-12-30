@@ -27,25 +27,24 @@ test('generate_image rejects an empty prompt and oversized image bytes', () => {
   assert.throws(() => toSafeImageDataUri(Buffer.alloc(40, 0x11)), /unsupported image type/);
 });
 
-test('generate_image uses a mocked Cloudflare FLUX.2 multipart response', async () => {
+test('generate_image uses FLUX.1 schnell by default', async () => {
   const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
   const previousToken = process.env.CLOUDFLARE_API_TOKEN;
+  const previousModel = process.env.CLOUDFLARE_IMAGE_MODEL;
   const previousFetch = globalThis.fetch;
   process.env.CLOUDFLARE_ACCOUNT_ID = '  "acct_test"  ';
   process.env.CLOUDFLARE_API_TOKEN = "  'cf_test_token'  ";
+  delete process.env.CLOUDFLARE_IMAGE_MODEL;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    assert.match(String(input), /api\.cloudflare\.com\/client\/v4\/accounts\/acct_test\/ai\/run\/@cf\/black-forest-labs\/flux-2-klein-9b/);
+    assert.match(String(input), /api\.cloudflare\.com\/client\/v4\/accounts\/acct_test\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell/);
     assert.equal(init?.method, 'POST');
     const headers = new Headers(init?.headers);
     assert.equal(headers.get('Authorization'), 'Bearer cf_test_token');
-    assert.match(headers.get('Content-Type') || '', /multipart\/form-data/);
-    const bodyText = Buffer.from(init?.body as Buffer).toString('utf8');
-    assert.match(bodyText, /a small brass compass/);
-    assert.match(bodyText, /name="width"/);
-    assert.match(bodyText, /1280/);
-    assert.match(bodyText, /name="height"/);
-    assert.match(bodyText, /720/);
-    assert.doesNotMatch(bodyText, /name="steps"/);
+    assert.equal(headers.get('Content-Type'), 'application/json');
+    assert.deepEqual(JSON.parse(String(init?.body || '')), {
+      prompt: 'a small brass compass',
+      steps: 4
+    });
     return jsonImageResponse();
   }) as typeof fetch;
 
@@ -61,16 +60,20 @@ test('generate_image uses a mocked Cloudflare FLUX.2 multipart response', async 
     else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
     if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
     else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+    if (previousModel === undefined) delete process.env.CLOUDFLARE_IMAGE_MODEL;
+    else process.env.CLOUDFLARE_IMAGE_MODEL = previousModel;
   }
 });
 
 test('generate_image falls back from FLUX.2 klein to FLUX.1 schnell', async () => {
   const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
   const previousToken = process.env.CLOUDFLARE_API_TOKEN;
+  const previousModel = process.env.CLOUDFLARE_IMAGE_MODEL;
   const previousFetch = globalThis.fetch;
   const urls: string[] = [];
   process.env.CLOUDFLARE_ACCOUNT_ID = 'acct_test';
   process.env.CLOUDFLARE_API_TOKEN = 'cf_test_token';
+  process.env.CLOUDFLARE_IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-9b';
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
@@ -100,6 +103,8 @@ test('generate_image falls back from FLUX.2 klein to FLUX.1 schnell', async () =
     else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
     if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
     else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+    if (previousModel === undefined) delete process.env.CLOUDFLARE_IMAGE_MODEL;
+    else process.env.CLOUDFLARE_IMAGE_MODEL = previousModel;
   }
 });
 
@@ -231,6 +236,7 @@ test('FLUX.2 invalid payload and abort both fall back to FLUX.1 schnell', async 
   const previousFetch = globalThis.fetch;
   process.env.CLOUDFLARE_ACCOUNT_ID = 'acct_test';
   process.env.CLOUDFLARE_API_TOKEN = 'cf_test_token';
+  process.env.CLOUDFLARE_IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-9b';
 
   const runCase = async (kleinResponse: () => Response | Promise<Response>) => {
     const urls: string[] = [];
@@ -277,5 +283,6 @@ test('FLUX.2 invalid payload and abort both fall back to FLUX.1 schnell', async 
     else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
     if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
     else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+    delete process.env.CLOUDFLARE_IMAGE_MODEL;
   }
 });

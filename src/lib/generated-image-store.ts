@@ -62,10 +62,15 @@ export function imageGenerationFailureMessage(input: {
   if (input.generatedImages?.some((image) => usableDataUri(image.dataUri))) return null;
   const failedStep = (input.activitySteps || []).find((step) => {
     const label = `${step.title || ''} ${step.detail || ''}`;
-    return step.status === 'error' && /generate_image/i.test(label);
+    return (
+      (step.status === 'error' || step.status === 'running') &&
+      /generate_image|generating image|image generation/i.test(label)
+    );
   });
   if (failedStep) {
-    return String(failedStep.detail || failedStep.title || 'Image generation failed.').slice(0, 240);
+    const detail = String(failedStep.detail || '').trim();
+    if (detail && detail !== 'generate_image') return detail.slice(0, 240);
+    return String(failedStep.title || 'Image generation failed.').slice(0, 240);
   }
   if (/generate_image(?:\s+failed|[^\n]*\berror\b)/i.test(input.toolTraceSummary || '')) {
     return 'Image generation failed.';

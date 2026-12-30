@@ -21,11 +21,13 @@ export interface ImageGenReservation {
   uid: string;
   utcDate: string;
   previousLastReservedAtMs: number;
+  previousLastGeneratedAtMs: number;
   countedUserDaily: boolean;
 }
 
 interface UserQuotaRecord {
   lastReservedAtMs: number;
+  lastGeneratedAtMs?: number;
   dailyDate: string;
   dailyCount: number;
 }
@@ -102,12 +104,13 @@ function evaluateReservation(params: {
   nowMs: number;
   user: UserQuotaRecord | null;
   globalCount: number;
+  skipCooldown?: boolean;
 }): { ok: true; nextUser: UserQuotaRecord; nextGlobal: number; countedUserDaily: boolean } | { ok: false; code: ImageGenLimitCode; message: string } {
   const utcDate = utcDateKey(params.nowMs);
   const userDailyLimit = imageGenDailyLimitPerUser();
   const globalLimit = imageGenGlobalDailyLimit();
-  const lastReservedAtMs = params.user?.lastReservedAtMs || 0;
-  if (lastReservedAtMs > 0 && params.nowMs - lastReservedAtMs < IMAGE_GEN_COOLDOWN_MS) {
+  const lastGeneratedAtMs = params.user?.lastGeneratedAtMs || params.user?.lastReservedAtMs || 0;
+  if (!params.skipCooldown && lastGeneratedAtMs > 0 && params.nowMs - lastGeneratedAtMs < IMAGE_GEN_COOLDOWN_MS) {
     return { ok: false, code: 'cooldown', message: cooldownMessage() };
   }
 
@@ -127,6 +130,7 @@ function evaluateReservation(params: {
     nextGlobal: params.globalCount + 1,
     nextUser: {
       lastReservedAtMs: params.nowMs,
+      lastGeneratedAtMs: params.nowMs,
       dailyDate: utcDate,
       dailyCount: countedUserDaily ? currentUserCount + 1 : currentUserCount
     }
@@ -140,6 +144,7 @@ function newReservationId(): string {
 export async function reserveImageGenerationSlot(params: {
   uid: string;
   nowMs?: number;
+  skipCooldown?: boolean;
 }): Promise<{ ok: true; reservation: ImageGenReservation } | { ok: false; code: ImageGenLimitCode; message: string }> {
   const uid = params.uid.trim();
   if (!uid) {
@@ -153,13 +158,14 @@ export async function reserveImageGenerationSlot(params: {
     return withMemoryLock(() => {
       const user = memoryUsers.get(uid) || null;
       const globalCount = memoryDays.get(utcDate) || 0;
-      const evaluated = evaluateReservation({ uid, nowMs, user, globalCount });
+      const evaluated = evaluateReservation({ uid, nowMs, user, globalCount, skipCooldown: params.skipCooldown });
       if (!evaluated.ok) return evaluated;
       const reservation: ReservationRecord = {
         reservationId: newReservationId(),
         uid,
         utcDate,
         previousLastReservedAtMs: user?.lastReservedAtMs || 0,
+        previousLastGeneratedAtMs: user?.lastGeneratedAtMs || user?.lastReservedAtMs || 0,
         countedUserDaily: evaluated.countedUserDaily,
         refunded: false,
         createdAtMs: nowMs
@@ -180,7 +186,7 @@ export async function reserveImageGenerationSlot(params: {
     const [userSnap, daySnap] = await Promise.all([tx.get(userRef), tx.get(dayRef)]);
     const user = userSnap.exists ? (userSnap.data() as UserQuotaRecord) : null;
     const globalCount = daySnap.exists ? Number((daySnap.data() as { count?: number }).count || 0) : 0;
-    const evaluated = evaluateReservation({ uid, nowMs, user, globalCount });
+    const evaluated = evaluateReservation({ uid, nowMs, user, globalCount, skipCooldown: params.skipCooldown });
     if (!evaluated.ok) return evaluated;
 
     const reservation: ReservationRecord = {
@@ -188,6 +194,7 @@ export async function reserveImageGenerationSlot(params: {
       uid,
       utcDate,
       previousLastReservedAtMs: user?.lastReservedAtMs || 0,
+      previousLastGeneratedAtMs: user?.lastGeneratedAtMs || user?.lastReservedAtMs || 0,
       countedUserDaily: evaluated.countedUserDaily,
       refunded: false,
       createdAtMs: nowMs
@@ -216,6 +223,7 @@ export async function refundImageGenerationSlot(params: {
       if (user) {
         memoryUsers.set(uid, {
           lastReservedAtMs: reservation.previousLastReservedAtMs,
+          lastGeneratedAtMs: reservation.previousLastGeneratedAtMs || reservation.previousLastReservedAtMs,
           dailyDate: user.dailyDate,
           dailyCount:
             reservation.countedUserDaily && user.dailyDate === reservation.utcDate
@@ -245,6 +253,7 @@ export async function refundImageGenerationSlot(params: {
     if (user) {
       tx.set(userRef, {
         lastReservedAtMs: reservation.previousLastReservedAtMs,
+        lastGeneratedAtMs: reservation.previousLastGeneratedAtMs || reservation.previousLastReservedAtMs,
         dailyDate: user.dailyDate,
         dailyCount:
           reservation.countedUserDaily && user.dailyDate === reservation.utcDate

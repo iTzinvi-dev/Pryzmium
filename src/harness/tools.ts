@@ -169,7 +169,6 @@ export async function executeToolBatch(params: {
   maxParallel: number;
 }): Promise<ToolPipelineResult[]> {
   const results: ToolPipelineResult[] = new Array(params.calls.length);
-  let cursor = 0;
 
   const runOne = async (index: number) => {
     const call = params.calls[index];
@@ -181,19 +180,6 @@ export async function executeToolBatch(params: {
       toolContext: params.toolContext
     });
   };
-
-  const workers = Array.from({ length: Math.max(1, params.maxParallel) }, async () => {
-    while (cursor < params.calls.length) {
-      const index = cursor;
-      cursor += 1;
-      const tool = params.registry.get(params.calls[index].name);
-      if (tool && !tool.parallelSafe) {
-        await runOne(index);
-        continue;
-      }
-      await runOne(index);
-    }
-  });
 
   const hasUnsafe = params.calls.some((call) => {
     const tool = params.registry.get(call.name);
@@ -210,6 +196,14 @@ export async function executeToolBatch(params: {
     return results;
   }
 
+  let cursor = 0;
+  const workers = Array.from({ length: Math.max(1, params.maxParallel) }, async () => {
+    while (cursor < params.calls.length) {
+      const index = cursor;
+      cursor += 1;
+      await runOne(index);
+    }
+  });
   await Promise.all(workers);
   return results;
 }

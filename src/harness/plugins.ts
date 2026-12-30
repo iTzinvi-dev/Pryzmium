@@ -907,28 +907,31 @@ function imagePlugin(): { name: string; inject: string[]; apply(ctx: HarnessCont
         summarizeArgs: (args) => `Generate image: ${String(args.prompt || '').slice(0, 80)}`,
         execute: async (args, toolCtx) => {
           const alreadyGenerated = toolCtx.generatedImages?.length || 0;
+          const priorAttempts = toolCtx.generateImageAttempts || 0;
           const allowMultiple = userRequestedMultipleImages(toolCtx.userMessage || '');
-          if (!allowMultiple && alreadyGenerated >= 1) {
+          if (!allowMultiple && (alreadyGenerated >= 1 || priorAttempts >= 1)) {
             return {
               ok: false,
               error: 'Only one image can be generated per request unless you ask for multiple images.',
               auditSummary: 'Skipped a duplicate generate_image call in the same turn.'
             };
           }
-          if (alreadyGenerated >= 4) {
+          if (alreadyGenerated >= 4 || priorAttempts >= 4) {
             return {
               ok: false,
               error: 'A maximum of 4 images can be generated in one request.',
               auditSummary: 'Stopped generate_image after the per-request image cap.'
             };
           }
+          toolCtx.generateImageAttempts = priorAttempts + 1;
           try {
             const image = await generateImage({
               prompt: args.prompt,
               aspectRatio: args.aspectRatio,
               steps: args.steps,
               abortSignal: toolCtx.abortSignal,
-              uid: toolCtx.uid
+              uid: toolCtx.uid,
+              skipCooldown: priorAttempts >= 1
             });
             if (!toolCtx.generatedImages?.some((item) => item.imageId === image.imageId)) {
               toolCtx.generatedImages?.push({

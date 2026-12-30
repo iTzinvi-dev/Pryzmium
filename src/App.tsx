@@ -3757,10 +3757,23 @@ export default function App() {
         typeof data.runId === 'string' && data.runId
           ? data.runId
           : liveActivityRunRef.current?.runId || clientRunId;
-      const finalActivitySteps: AgentActivityStep[] =
+      const finalActivitySteps: AgentActivityStep[] = (
         Array.isArray(data.activitySteps) && data.activitySteps.length > 0
           ? (data.activitySteps as AgentActivityStep[])
-          : (liveActivityRunRef.current?.steps || []).filter((s) => s.id !== 'init_connect');
+          : (liveActivityRunRef.current?.steps || []).filter((s) => s.id !== 'init_connect')
+      ).map((step) =>
+        step.status === 'running' && /generate_image|generating image/i.test(`${step.title} ${step.detail || ''}`)
+          ? {
+              ...step,
+              status: 'error',
+              title: step.title === 'Generating image' ? 'generate_image failed' : step.title,
+              detail:
+                step.detail && step.detail !== 'generate_image'
+                  ? step.detail
+                  : String(data.reply || data.error || 'Image generation failed.')
+            }
+          : step
+      );
       const finalThinkingSummary =
         typeof data.thinkingSummary === 'string' && data.thinkingSummary.trim()
           ? data.thinkingSummary.trim()

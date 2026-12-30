@@ -22,7 +22,7 @@ import { resetSessionState } from './state.ts';
 import { executeToolCall, wrapUntrustedToolResult } from './tools.ts';
 import { setPollinationsFetcherForTest } from '../server/image-gen.ts';
 import { resetDurableStoreForTest } from '../server/durable-store.ts';
-import { resetImageQuotaForTest } from '../server/image-quota.ts';
+import { reserveImageGenerationSlot, resetImageQuotaForTest } from '../server/image-quota.ts';
 import type { HarnessToolContext, ModelInvoker } from './types.ts';
 import type { OrchestrationDecision } from '../server/orchestrator/nonLlmRouter.ts';
 
@@ -324,5 +324,59 @@ test('generate_image is capped to one image per turn unless multiple are request
     else process.env.CLOUDFLARE_API_TOKEN = previousToken;
     resetImageQuotaForTest();
     await ctx.dispose();
+  }
+});
+
+test('generate_image cooldown finalizes the running activity step and records the tool error', async () => {
+  resetDurableStoreForTest();
+  resetImageQuotaForTest();
+  const reserved = await reserveImageGenerationSlot({ uid: 'usr_harness_image_cooldown' });
+  assert.equal(reserved.ok, true);
+
+  const invokeModel: ModelInvoker = async (request) => {
+    const alreadyCalled = request.messages.some((message) => message.role === 'tool');
+    if (alreadyCalled) {
+      return {
+        text: 'Image generation is cooling down.',
+        toolCalls: [],
+        tokensUsed: 4,
+        usedModelId: 'pryzmium/orchestrator-auto',
+        activeProvider: 'gemini',
+        activeModel: 'gemini-4-hydrogen'
+      };
+    }
+    return {
+      text: '',
+      toolCalls: [{ name: 'generate_image', args: { prompt: 'a quiet harbor at dawn' } }],
+      tokensUsed: 6,
+      usedModelId: 'pryzmium/orchestrator-auto',
+      activeProvider: 'gemini',
+      activeModel: 'gemini-4-hydrogen'
+    };
+  };
+
+  try {
+    const result = await runHarnessTurn({
+      uid: 'usr_harness_image_cooldown',
+      requestedModelId: 'pryzmium/orchestrator-auto',
+      history: [],
+      userMessage: 'generate an image of a quiet harbor at dawn',
+      connectedProviders: ['system'],
+      chatId: 'chat_harness_image_cooldown',
+      invokeModel
+    });
+
+    assert.match(result.reply, /Please wait 15 seconds/);
+    assert.equal(
+      result.activitySteps.some((step) => step.status === 'running' && /generating image|generate_image/i.test(`${step.title} ${step.detail || ''}`)),
+      false
+    );
+    assert.equal(
+      result.activitySteps.some((step) => step.status === 'error' && /generate_image/i.test(`${step.title} ${step.detail || ''}`)),
+      true
+    );
+    assert.equal(result.toolTraces.some((trace) => trace.toolName === 'generate_image' && trace.status === 'error'), true);
+  } finally {
+    resetImageQuotaForTest();
   }
 });

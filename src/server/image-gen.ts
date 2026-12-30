@@ -251,7 +251,7 @@ async function generateWithFlux2Klein(params: {
     throw new Error('Cloudflare image generation could not serialize the FLUX.2 request.');
   }
   return postCloudflareModel({
-    model: FLUX2_MODEL,
+    model: readCloudflareImageModel(),
     headers: { 'Content-Type': contentType },
     body: Buffer.from(await serialized.arrayBuffer()),
     abortSignal: params.abortSignal,
@@ -275,24 +275,58 @@ async function generateWithFlux1Schnell(params: {
   });
 }
 
+function readCloudflareImageModel(): string {
+  const override = (process.env.CLOUDFLARE_IMAGE_MODEL || '').trim().replace(/^["']|["']$/g, '');
+  if (!override) return FLUX1_MODEL;
+  return override.startsWith('@cf/') ? override : `@cf/${override.replace(/^\/+/, '')}`;
+}
+
+function usesFlux2Request(model: string): boolean {
+  return model.includes('flux-2');
+}
+
 async function generateWithCloudflare(params: {
   prompt: string;
   aspectRatio: ImageAspectRatio;
   steps: number;
   abortSignal?: AbortSignal;
 }): Promise<Buffer> {
-  try {
-    const bytes = await generateWithFlux2Klein({
-      prompt: params.prompt,
-      aspectRatio: params.aspectRatio,
+  const model = readCloudflareImageModel();
+  const runPrimary = async (): Promise<Buffer> => {
+    if (usesFlux2Request(model)) {
+      return generateWithFlux2Klein({
+        prompt: params.prompt,
+        aspectRatio: params.aspectRatio,
+        abortSignal: params.abortSignal
+      });
+    }
+    if (model === FLUX1_MODEL) {
+      return generateWithFlux1Schnell({
+        prompt: params.prompt,
+        steps: params.steps,
+        abortSignal: params.abortSignal
+      });
+    }
+    return postCloudflareModel({
+      model,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: params.prompt,
+        steps: params.steps
+      }),
       abortSignal: params.abortSignal
     });
+  };
+
+  try {
+    const bytes = await runPrimary();
     toSafeImageDataUri(bytes);
     return bytes;
   } catch (error) {
     if (params.abortSignal?.aborted) throw error;
-    const reason = error instanceof Error ? error.message : 'FLUX.2 generation failed.';
-    console.error(`[generate_image] FLUX.2 klein failed (${reason.slice(0, 180)}); falling back to FLUX.1 schnell.`);
+    if (model === FLUX1_MODEL) throw error;
+    const reason = error instanceof Error ? error.message : 'Cloudflare image generation failed.';
+    console.error(`[generate_image] ${model} failed (${reason.slice(0, 180)}); falling back to FLUX.1 schnell.`);
     const fallback = await generateWithFlux1Schnell({
       prompt: params.prompt,
       steps: params.steps,
@@ -409,6 +443,7 @@ export async function generateImage(params: {
   steps?: unknown;
   abortSignal?: AbortSignal;
   uid?: string;
+  skipCooldown?: boolean;
 }): Promise<GeneratedImagePayload> {
   const prompt = normalizeImagePrompt(params.prompt);
   const aspectRatio = normalizeAspectRatio(params.aspectRatio);
@@ -416,7 +451,7 @@ export async function generateImage(params: {
   const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
   let reservationId = '';
   if (uid) {
-    const reserved = await reserveImageGenerationSlot({ uid });
+    const reserved = await reserveImageGenerationSlot({ uid, skipCooldown: params.skipCooldown === true });
     if (!reserved.ok) {
       throw new ImageGenLimitError(reserved.code, reserved.message);
     }

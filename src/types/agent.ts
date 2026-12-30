@@ -160,6 +160,7 @@ export interface ChatMessageDoc {
     mimeType: string;
     dataUri: string;
   }>;
+  imageGenerationError?: string;
   createdAt?: unknown;
 }
 

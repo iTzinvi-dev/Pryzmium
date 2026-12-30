@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Download, ExternalLink } from 'lucide-react';
 
 export interface GeneratedImageView {
@@ -18,6 +19,19 @@ export function GeneratedImageSkeleton() {
   );
 }
 
+export function GeneratedImageErrorCard({ message }: { message: string }) {
+  return (
+    <div
+      role="alert"
+      aria-label="Image generation failed"
+      className="mt-3 max-w-md rounded-xl border theme-border theme-canvas px-3 py-3"
+    >
+      <p className="text-sm font-medium theme-text-primary">Image generation failed</p>
+      <p className="mt-1 text-xs theme-text-muted">{message}</p>
+    </div>
+  );
+}
+
 export function GeneratedImageCard({
   image,
   onReady
@@ -25,7 +39,16 @@ export function GeneratedImageCard({
   image: GeneratedImageView;
   onReady?: () => void;
 }) {
+  const [failed, setFailed] = useState(false);
   const downloadName = `${image.imageId}.${image.mimeType === 'image/png' ? 'png' : image.mimeType === 'image/webp' ? 'webp' : 'jpg'}`;
+
+  useEffect(() => {
+    if (failed) onReady?.();
+  }, [failed, onReady]);
+
+  if (failed) {
+    return <GeneratedImageErrorCard message="The generated image could not be displayed." />;
+  }
 
   return (
     <figure className="mt-3 max-w-md overflow-hidden rounded-xl border theme-border theme-canvas">
@@ -34,6 +57,10 @@ export function GeneratedImageCard({
         alt={image.prompt || 'Generated image'}
         className="block h-auto min-h-40 w-full bg-black/20 object-contain"
         onLoad={() => onReady?.()}
+        onError={() => {
+          setFailed(true);
+          onReady?.();
+        }}
       />
       <figcaption className="flex flex-wrap items-center gap-2 border-t theme-border px-3 py-2">
         <a

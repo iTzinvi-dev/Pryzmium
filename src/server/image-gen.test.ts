@@ -224,3 +224,58 @@ test('generate_image refunds a reserved quota slot when Cloudflare fails', async
     resetImageQuotaForTest();
   }
 });
+
+test('FLUX.2 invalid payload and abort both fall back to FLUX.1 schnell', async () => {
+  const previousAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const previousToken = process.env.CLOUDFLARE_API_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'acct_test';
+  process.env.CLOUDFLARE_API_TOKEN = 'cf_test_token';
+
+  const runCase = async (kleinResponse: () => Response | Promise<Response>) => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes('flux-2-klein-9b')) return kleinResponse();
+      assert.match(url, /flux-1-schnell/);
+      return jsonImageResponse();
+    }) as typeof fetch;
+    const image = await generateImage({ prompt: 'a small brass compass', steps: 4 });
+    assert.equal(image.mimeType, 'image/jpeg');
+    assert.equal(urls.length, 2);
+    assert.match(urls[1], /flux-1-schnell/);
+  };
+
+  try {
+    await runCase(
+      () =>
+        new Response(JSON.stringify({ success: true, result: { unexpected: true } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+    );
+    await runCase(() => {
+      throw new DOMException('This operation was aborted', 'AbortError');
+    });
+
+    const binaryUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      binaryUrls.push(String(input));
+      return new Response(JPEG_BYTES, {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' }
+      });
+    }) as typeof fetch;
+    const binaryImage = await generateImage({ prompt: 'a small brass compass', steps: 4 });
+    assert.equal(binaryImage.mimeType, 'image/jpeg');
+    assert.equal(binaryUrls.length, 1);
+    assert.match(binaryUrls[0], /flux-2-klein-9b/);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    else process.env.CLOUDFLARE_ACCOUNT_ID = previousAccount;
+    if (previousToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+    else process.env.CLOUDFLARE_API_TOKEN = previousToken;
+  }
+});
